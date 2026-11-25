@@ -1,0 +1,101 @@
+# SquallNet-Live
+
+A physics-structured model that forecasts, 0–3 hours ahead, when a snow squall will suddenly collapse visibility at ASOS weather stations. It runs live through winter 2026–27 and is scored against HRRR visibility, the NWS Snow Squall Parameter, NOAA LAMP and NWS Snow Squall Warnings. ISEF 2027 project (Earth & Environmental Sciences).
+
+## Folder layout
+
+| Path | What goes there |
+|---|---|
+| `START_PROMPT.md` | First message for a Claude Code build session |
+| `CLAUDE.md` | Standing rules Claude Code loads every session |
+| `docs/stages.md` | End result and the detailed stages with gates |
+| `docs/plan.md` | Data sources, label definition, model, evaluation, live system, timeline, risks |
+| `docs/research/` | Background audits the plan is based on (reference only) |
+| `notebook.md` | Lab notebook, written by Connor |
+| `ai_log.md` | Log of AI-written code and text, for ISEF Form 2A |
+| `data/raw/asos_1min/` | 1-minute ASOS downloads (cached, not committed) |
+| `data/raw/hrrr_points/` | HRRR values extracted at stations (not committed) |
+| `data/raw/sqw/` | Historical NWS Snow Squall Warning archive |
+| `data/raw/lamp/` | Historical LAMP guidance |
+| `data/interim/` | Intermediate tables |
+| `data/processed/` | `catalog.parquet`, `handcheck.csv`, the lake-sector table and model-ready features |
+| `data/holdout_2025_26/` | Held-out winter: labeled with the frozen label, scored once |
+| `models/` | Trained models; `models/frozen/` holds the frozen live model |
+| `src/squallnet/` | Python package: download, label, features, model, scoring |
+| `notebooks/` | Colab notebooks (HRRR extraction, training) |
+| `live/` | Live pipeline code; the forecast log and live LAMP/warning archives go on a data branch or in releases |
+| `results/figures/`, `results/tables/` | Figures and result tables |
+| `tests/` | Tests on small made-up inputs |
+
+All project files live on the D: drive, in `D:\Connor's_Drive\squallnet-live`. Virtual environment: `D:\claude\venvs\squallnet` (Python 3.12).
+
+Rebuild the venv (PowerShell; never run `pip install --upgrade pip` inside it):
+
+```powershell
+$env:TEMP = "D:\claude\scratch"; $env:TMP = "D:\claude\scratch"
+py -3.12 -m venv D:\claude\venvs\squallnet
+D:\claude\venvs\squallnet\Scripts\python.exe -m pip install --cache-dir D:\claude\cache\pip -r requirements.txt
+```
+
+## Stage 1 commands (Connor runs these, after Gate G0)
+
+From the project folder, in PowerShell:
+
+```powershell
+$env:PYTHONPATH = "src"; $py = "D:\claude\venvs\squallnet\Scripts\python.exe"
+& $py -m squallnet.cli stations                                   # -> data/processed/stations_v1.csv
+& $py -m squallnet.cli download --winters 2020 2021 2022 2023 2024 # throttled, cached, resumable
+& $py -m squallnet.cli vis-calibrate --station ERI --month 2022-01  # -> data/processed/vis_calibration.json
+& $py -m squallnet.cli sectors --lakes <lakes.geojson>              # -> data/processed/lake_sectors.csv
+& $py -m squallnet.cli catalog                                     # -> data/processed/catalog.parquet
+& $py -m squallnet.cli handcheck --seed <your seed>                 # -> data/processed/handcheck.csv
+& $py -m squallnet.cli g1-report                                   # Gate G1 evidence
+```
+
+Order matters: `download` → `vis-calibrate` → `sectors` → `catalog`. For `sectors`, download a lake-outline GeoJSON yourself (for example Natural Earth 10m lakes) and write its source and date in `notebook.md`. Run the tests with `& $py -m pytest tests -q`.
+
+## Stage 2 commands (Connor runs these, after Gate G1)
+
+```powershell
+& $py -m squallnet.cli lake-tasks                                     # HRRR needed at provisional lake-effect onsets
+# ...run notebooks/hrrr_extract.ipynb on Colab with TASKS_FILE = 'lake_hrrr_tasks.csv'...
+& $py -m squallnet.cli lake-final --lake-temps <lake_temps.csv>       # -> catalog_final.parquet; FREEZE the label here
+& $py -m squallnet.cli sample-days --seed <your seed>                 # event days (final label) + 40 other days per winter
+& $py -m squallnet.cli hrrr-tasks                                     # -> data/processed/hrrr_tasks.csv
+# ...run the notebook again with TASKS_FILE = 'hrrr_tasks.csv', copy data/raw/hrrr_points/ back...
+& $py -m squallnet.cli metar-download --winters 2020 2021 2022 2023 2024
+& $py -m squallnet.cli build-features --winter 2020                   # repeat for 2021 2022 2023 2024
+& $py -m squallnet.cli train --seed 0                                 # -> models/v1_<time>/
+& $py -m pytest tests/test_features.py -q                             # the leakage test (part of G2)
+& $py -m squallnet.cli g2-report --model-dir models/v1_<time> --attempt 1
+```
+
+`<lake_temps.csv>` has columns `date, lake, temp_c` (daily lake-mean surface temperature, e.g. from NOAA GLERL GLSEA; access UNVERIFIED). Write its source in `notebook.md`.
+
+Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previous hour (75-minute availability margin, from the audit's measured posting times). The 2020–21 day sample starts on 2020-12-03, the first full day of HRRR v4; the catalog itself still covers November 2020.
+
+**HRRR extraction cost (estimate, UNVERIFIED throughput).** Each hourly issue needs 4 forecast hours, so 96 files per day at ~25–30 MB of selected fields each, or ~2.7 GB per sampled day. Five winters × (~50 event days + 40 sampled days) ≈ 450 days ≈ 1.2 TB fetched on Colab, and ~43,000 files to decode. That's likely several 10-hour Colab sessions. Ways to cut it, which are your decisions: fewer non-event days (`--n-nonevent`), forecast hours 1–3 instead of 1–4, or only event-season months.
+
+## Stage 3 commands (Connor runs these, after Gate G2)
+
+1. **Freeze:** copy the model folder that passed G2 to `models/frozen/`, then:
+   ```powershell
+   & $py -m squallnet.cli freeze --model-dir models/frozen --g2-report results/tables/g2_attempt1.json
+   ```
+   It refuses a model that isn't the one in the G2 report and won't freeze twice. Write the hashes in `notebook.md`, commit, and tag: `git tag -a model-v1-frozen -m "frozen live model"`.
+2. **GitHub:** create the repository, push, then set up:
+   - the repository variable `FREEZE_REF` (the tag, or the dry-run commit before the freeze);
+   - optionally a secret `SQUALLNET_UA` with contact details for api.weather.gov;
+   - a branch rule on `live-data` that blocks force-push and deletion.
+
+   Enable `.github/workflows/live.yml`. It runs at :20/:35/:50, forecasts only the current HH:20 issue, never backfills, and refuses any model that differs from `freeze_record.json`.
+3. **Laptop fallback:** register the scheduled task described at the top of `live/laptop_fallback.ps1`. Run the script once by hand first and check `live/log_laptop/fallback.txt`. It was not tested on this laptop.
+4. **Dry run (G3):** run 3 days, fetch the `live-data` branch, then:
+   ```powershell
+   & $py -m squallnet.cli uptime --start 2026-12-10 --end 2026-12-13 --log-dir <live-data>/live/log live/log_laptop --model-sha <hash>
+   ```
+   Also compare `written_utc` with the live-data commit times.
+
+Before going public, decide whether `CLAUDE.md`, `notebook.md` and `ai_log.md` (your name, school details) belong in a public repository. Every weekly snapshot (a GitHub release or Zenodo) gives the log an outside timestamp.
+
+`requirements.in` lists the top-level packages; `requirements.txt` is the exact `pip freeze`. `tests/test_env.py` checks the environment.

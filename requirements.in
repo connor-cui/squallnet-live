@@ -1,0 +1,19 @@
+# Top-level packages for SquallNet-Live (Python 3.12).
+# requirements.txt is the exact pinned list made from this with `pip freeze`.
+# Install into the venv with (see README.md):
+#   D:\claude\venvs\squallnet\Scripts\python.exe -m pip install --cache-dir D:\claude\cache\pip -r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy
+pandas
+pyarrow
+scipy
+scikit-learn
+matplotlib
+requests
+torch==2.15.0+cpu
+lightgbm==4.7.0
+xarray
+eccodes==2.50.1
+cfgrib==0.9.15.1
+pytest
+ipykernel

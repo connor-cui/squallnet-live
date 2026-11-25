@@ -1,0 +1,127 @@
+# AI-assisted (Claude), 2026-11-25, see ai_log.md
+"""Throttled, cached downloads from IEM (Connor runs these, after G0).
+
+1-minute ASOS: https://mesonet.agron.iastate.edu/cgi-bin/request/asos1min.py
+  params station, vars, sts/ets (ISO UTC, [sts, ets)), sample=1min, tz=UTC,
+  what=download (checked in IEM source 2026-11-25).
+METAR history (for the visibility calibration only):
+  https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py
+  params UNVERIFIED: check once against IEM's help page before the first run.
+"""
+from __future__ import annotations
+
+import csv
+import gzip
+import io
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from . import config
+from .asos1min import ONEMIN_VARS, cache_path
+from .netclient import PoliteClient
+
+log = logging.getLogger(__name__)
+
+ONEMIN_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos1min.py"
+METAR_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
+
+
+def raw_dir_for(winter: int) -> Path:
+    """Holdout winter files live apart from everything else."""
+    if winter in config.SPLITS["holdout"]:
+        return config.HOLDOUT / "asos_1min"
+    return config.RAW_1MIN
+
+
+def _next_month(ms: datetime) -> datetime:
+    return datetime(ms.year + (ms.month == 12), ms.month % 12 + 1, 1, tzinfo=timezone.utc)
+
+
+def onemin_params(station: str, month_start: datetime) -> dict:
+    return {"station": station, "vars": ",".join(ONEMIN_VARS),
+            "sts": month_start.strftime("%Y-%m-%dT%H:%MZ"),
+            "ets": _next_month(month_start).strftime("%Y-%m-%dT%H:%MZ"),
+            "sample": "1min", "tz": "UTC", "what": "download", "delim": "comma"}
+
+
+def _log_fetch(log_path: Path, **row) -> None:
+    new = not log_path.exists()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["fetched_utc", "station", "month", "bytes", "rows", "url"])
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+def download_station_month(client: PoliteClient, station: str, month_start: datetime,
+                           raw_dir: Path) -> Path | None:
+    """Fetch one station-month unless cached. Returns path, or None if skipped."""
+    out = cache_path(raw_dir, station, month_start)
+    if out.exists() and out.stat().st_size > 0:
+        return None
+    r = client.get(ONEMIN_URL, onemin_params(station, month_start))
+    text = r.text
+    if not text.startswith("station"):
+        raise RuntimeError(f"unexpected response for {station} {month_start:%Y-%m}: {text[:200]!r}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
+        f.write(text)
+    tmp.replace(out)
+    nrows = max(text.count("\n") - 1, 0)
+    _log_fetch(raw_dir / "fetch_log.csv", fetched_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               station=station, month=f"{month_start:%Y-%m}", bytes=len(text), rows=nrows, url=r.url)
+    return out
+
+
+def download_onemin(stations: list[str], winters: list[int], client: PoliteClient | None = None) -> int:
+    client = client or PoliteClient()
+    n = 0
+    for w in winters:
+        d = raw_dir_for(w)
+        for s in stations:
+            for ms in config.month_starts(w):
+                if download_station_month(client, s, ms, d) is not None:
+                    n += 1
+    return n
+
+
+def metar_params(station: str, sts: datetime, ets: datetime, data=("vsby",)) -> dict:
+    # UNVERIFIED parameter names (IEM asos.py); confirm on its help page.
+    return {"station": station, "data": list(data), "tz": "Etc/UTC", "format": "onlycomma",
+            "latlon": "no", "missing": "M", "trace": "T", "direct": "no",
+            "report_type": [3, 4],
+            "year1": sts.year, "month1": sts.month, "day1": sts.day,
+            "year2": ets.year, "month2": ets.month, "day2": ets.day}
+
+
+def download_metar_winter(client: PoliteClient, station: str, winter: int) -> Path | None:
+    """All routine + special METARs for one station-winter (model inputs)."""
+    from .obs import IEM_DATA_VARS
+    from .pipeline import metar_path
+    out = metar_path(station, winter)
+    if winter in config.SPLITS["holdout"]:        # holdout files live apart
+        out = config.HOLDOUT / "metar" / out.name
+    if out.exists() and out.stat().st_size > 0:
+        return None
+    lo, hi = config.winter_bounds(winter)
+    text = client.get(METAR_URL, metar_params(station, lo, hi, IEM_DATA_VARS)).text
+    if not text.startswith("station"):
+        raise RuntimeError(f"unexpected METAR response for {station} {winter}: {text[:200]!r}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
+        f.write(text)
+    tmp.replace(out)
+    return out
+
+
+def parse_metar_csv(text: str) -> pd.DataFrame:
+    df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
+    t = pd.to_datetime(df["valid"], format="%Y-%m-%d %H:%M", utc=True)
+    v = pd.to_numeric(df["vsby"].replace({"M": None, "": None}), errors="coerce")
+    return pd.DataFrame({"vis_mi": v.to_numpy()}, index=pd.DatetimeIndex(t, name="valid")).dropna()

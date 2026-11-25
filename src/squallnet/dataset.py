@@ -1,0 +1,111 @@
+# AI-assisted (Claude), 2026-11-25, see ai_log.md
+"""Training/evaluation rows: targets from the catalog and the day sample.
+
+Targets: for each (station, issue) the time to the next STRICT squall onset
+at that station, tau (minutes, inf if none). y_k = tau <= k for k in
+HORIZONS. Issue times inside any catalogued event (drop_start <= issue <
+end, or onset + 90 min if it never recovered) are flagged in_event and left
+out: we forecast onsets, not events already happening.
+
+Day sample (HRRR is too big to extract for every hour of five winters):
+all EVENT days (any strict event at any v1 station that UTC day) plus a
+seeded random sample of non-event days. Each row carries `weight` = inverse
+sampling probability of its day, so weighted metrics on the sample estimate
+metrics on the whole winter (base rate preserved). Write the seed in
+notebook.md.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import config
+
+HORIZONS = (30, 60, 120, 180)
+
+
+def winter_days(winter: int, hrrr_only: bool = True) -> pd.DatetimeIndex:
+    """UTC days of a winter. With hrrr_only, only days whose every issue time
+    has an HRRR v4 cycle (2020-21 starts 2020-12-03; the catalog itself still
+    covers November 2020)."""
+    from .hrrr import HRRR_V4_START
+    lo, hi = config.winter_bounds(winter)
+    days = pd.date_range(lo, hi, freq="D", inclusive="left")
+    if hrrr_only:
+        days = days[days >= pd.Timestamp(HRRR_V4_START).normalize() + pd.Timedelta(days=1)]
+    return days
+
+
+def sample_days(catalog: pd.DataFrame, winter: int, n_nonevent: int, seed: int) -> pd.DataFrame:
+    days = winter_days(winter)
+    strict = catalog[(catalog["winter"] == winter) & catalog["strict"].astype(bool)]
+    ev_days = pd.DatetimeIndex(pd.to_datetime(strict["onset"], utc=True)).normalize().unique()
+    is_ev = days.isin(ev_days)
+    non = days[~is_ev]
+    rng = np.random.default_rng(seed)
+    take = min(n_nonevent, len(non))
+    pick = non[np.sort(rng.choice(len(non), size=take, replace=False))] if take else non[:0]
+    w_non = len(non) / take if take else 0.0
+    out = pd.concat([pd.DataFrame({"day": days[is_ev], "event_day": True, "weight": 1.0}),
+                     pd.DataFrame({"day": pick, "event_day": False, "weight": w_non})])
+    out["winter"] = winter
+    out["sample_seed"] = seed
+    return out.sort_values("day").reset_index(drop=True)
+
+
+def label_ok(issues: pd.DataFrame, coverage: pd.DataFrame | None, min_frac: float = 0.8,
+             horizon_min: int = HORIZONS[-1]) -> np.ndarray:
+    """True where the 1-minute data that decides the label exists: every
+    clock hour overlapping [issue, issue + horizon] has >= min_frac of its
+    minutes. coverage: columns station, hour (UTC), frac (from the catalog
+    build). Without coverage information every row is accepted."""
+    if coverage is None:
+        return np.ones(len(issues), dtype=bool)
+    cov = coverage.copy()
+    cov["hour"] = pd.to_datetime(cov["hour"], utc=True)
+    look = cov.set_index(["station", "hour"])["frac"]
+    ok = np.ones(len(issues), dtype=bool)
+    n_hours = int(np.ceil(horizon_min / 60)) + 1
+    for i, (s, t) in enumerate(zip(issues["station"], pd.to_datetime(issues["issue"], utc=True))):
+        h0 = t.floor("h")
+        for k in range(n_hours):
+            if look.get((s, h0 + pd.Timedelta(hours=k)), 0.0) < min_frac:
+                ok[i] = False
+                break
+    return ok
+
+
+def targets(issues: pd.DataFrame, catalog: pd.DataFrame, horizons=HORIZONS,
+            coverage: pd.DataFrame | None = None) -> pd.DataFrame:
+    """issues: columns station, issue (UTC). Adds tau_min, in_event, label_ok,
+    y_<k>. Rows with label_ok False have no reliable label (station data
+    outage) and must be dropped, not treated as 'no onset'."""
+    cat = catalog.copy()
+    for c in ("onset", "drop_start", "end"):
+        cat[c] = pd.to_datetime(cat[c], utc=True)
+    out = issues.reset_index(drop=True).copy()
+    out["issue"] = pd.to_datetime(out["issue"], utc=True)
+    tau = np.full(len(out), np.inf)
+    in_event = np.zeros(len(out), dtype=bool)
+    for s, grp in out.groupby("station"):
+        ev = cat[cat["station"] == s]
+        # naive UTC datetime64 arrays for fast, unambiguous comparisons
+        on = np.sort(ev.loc[ev["strict"].astype(bool), "onset"].dt.tz_convert(None).to_numpy())
+        t = grp["issue"].dt.tz_convert(None).to_numpy()
+        if len(on):
+            k = np.searchsorted(on, t, side="right")       # next onset strictly after issue
+            has = k < len(on)
+            mins = np.full(len(t), np.inf)
+            mins[has] = (on[k[has]] - t[has]) / np.timedelta64(1, "m")
+            tau[grp.index] = mins
+        busy = np.zeros(len(t), dtype=bool)
+        for r in ev.itertuples(index=False):
+            stop = r.end if pd.notna(r.end) else r.onset + pd.Timedelta(minutes=90)
+            busy |= (t >= r.drop_start.to_datetime64()) & (t < stop.to_datetime64())
+        in_event[grp.index] = busy
+    out["tau_min"] = tau
+    out["in_event"] = in_event
+    out["label_ok"] = label_ok(out, coverage)
+    for h in horizons:
+        out[f"y_{h}"] = (out["tau_min"] <= h).astype(int)
+    return out

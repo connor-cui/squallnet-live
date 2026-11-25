@@ -1,0 +1,304 @@
+# AI-assisted (Claude), 2026-11-25, see ai_log.md
+"""Live hourly run (Stage 3): newest HRRR cycle + latest METARs -> features ->
+FROZEN model -> append-only forecast log; also archive LAMP and active Snow
+Squall Warnings, and record when each HRRR file actually posted.
+
+Integrity rules (CLAUDE.md fair-test rules), revised after the Stage 3 audit:
+- Frozen model only: before forecasting, every file that determines a
+  forecast (model, calibrators, station list) is hashed and compared with
+  freeze_record.json. Any mismatch stops the run (no rows written).
+- Forecasts only for the CURRENT issue time (HH:20 of this hour); a run never
+  writes rows for an earlier issue time (no backfill). A missed hour stays
+  missed and shows in the uptime report.
+- No information from after the issue time: METARs observed OR received after
+  the issue time are dropped, even when a run is late.
+- Append-only log: one CSV per month; an (issue, station) pair is written at
+  most once, so repeated runs in the same hour are harmless.
+- Each row records written_utc (stamped at write time), input times, the
+  frozen model hash and the code commit. Rows written more than 30 min after
+  the issue time are flagged `late` and don't count as on time for Gate G3.
+- Every run, including a failed one, appends a record to runs.jsonl.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import logging
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import config, features, hrrr
+from .dataset import HORIZONS
+from .netclient import PoliteClient
+from .obs import from_aviationweather_json
+
+log = logging.getLogger(__name__)
+
+METAR_API = "https://aviationweather.gov/api/data/metar"     # path UNVERIFIED (docs disagree)
+ALERTS_API = "https://api.weather.gov/alerts/active"
+LAMP_API = "https://mesonet.agron.iastate.edu/api/1/mos.json"
+ON_TIME_MIN = 30
+METAR_HOURS = 6        # look-back covers the 3.6 h the features need, even for a late run
+FROZEN_FILES = ("squallnet.pt", "calibrators.pkl")            # what determines a live forecast
+LOG_COLUMNS = (["issue_utc", "written_utc", "station", "hrrr_cycle_utc", "hrrr_fh_used",
+                "metar_latest_utc", "model_sha256", "code_commit", "late"] + [f"p_{h}" for h in HORIZONS])
+# api.weather.gov requires a User-Agent; set SQUALLNET_UA (as a secret) to add
+# contact details, so nothing personal is committed.
+USER_AGENT = os.environ.get("SQUALLNET_UA", "SquallNet-Live (student research project)")
+
+
+class FrozenModelError(RuntimeError):
+    pass
+
+
+def current_issue(now: datetime) -> datetime:
+    """HH:20 of the current hour, or of the previous hour before HH:20."""
+    t = now.replace(minute=hrrr.ISSUE_MINUTE, second=0, microsecond=0)
+    return t if now >= t else t - timedelta(hours=1)
+
+
+def log_path(issue: datetime, log_dir: Path = config.LIVE_LOG) -> Path:
+    return Path(log_dir) / f"forecasts_{issue:%Y%m}.csv"
+
+
+def logged_pairs(path: Path) -> set:
+    if not path.exists():
+        return set()
+    df = pd.read_csv(path, usecols=["issue_utc", "station"])
+    return set(zip(df["issue_utc"], df["station"]))
+
+
+def append_rows(path: Path, rows: list[dict]) -> int:
+    """Append new (issue, station) rows; never rewrite or reorder the file."""
+    done = logged_pairs(path)
+    new = [r for r in rows if (r["issue_utc"], r["station"]) not in done]
+    if not new:
+        return 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    first = not path.exists()
+    with open(path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=LOG_COLUMNS)
+        if first:
+            w.writeheader()
+        for r in new:
+            w.writerow({k: r.get(k) for k in LOG_COLUMNS})
+    return len(new)
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------- freeze ---------------------------------------------------------------
+def freeze_record(model_dir: Path, stations_csv: Path, extra: dict | None = None) -> dict:
+    """Hashes of everything that determines a live forecast, plus context.
+    Paths are stored relative to the project (no personal folder names)."""
+    model_dir, stations_csv = Path(model_dir), Path(stations_csv)
+    rec = {"created_utc": _now().isoformat(timespec="seconds"),
+           "files_sha256": {name: sha256(model_dir / name) for name in FROZEN_FILES},
+           "stations_csv_sha256": sha256(stations_csv),
+           "python": sys.version.split()[0]}
+    try:
+        from importlib.metadata import version
+        rec["packages"] = {p: version(p) for p in ("torch", "numpy", "pandas", "scikit-learn", "eccodes")}
+    except Exception:  # noqa: BLE001
+        pass
+    meta = model_dir / "meta.json"
+    if meta.exists():
+        rec["model_meta"] = json.loads(meta.read_text())
+    rec.update(extra or {})
+    return rec
+
+
+def verify_frozen(model_dir: Path, stations_csv: Path) -> str:
+    """Compare the files with freeze_record.json; return the model hash."""
+    p = Path(model_dir) / "freeze_record.json"
+    if not p.exists():
+        raise FrozenModelError(f"{p} missing: run `squallnet.cli freeze` before going live")
+    rec = json.loads(p.read_text())
+    for name, h in rec["files_sha256"].items():
+        if sha256(Path(model_dir) / name) != h:
+            raise FrozenModelError(f"{name} differs from the frozen record")
+    if sha256(stations_csv) != rec["stations_csv_sha256"]:
+        raise FrozenModelError("station list differs from the frozen record")
+    return rec["files_sha256"]["squallnet.pt"]
+
+
+# ---------- inputs ------------------------------------------------------------
+def fetch_metars(client, stations: list[str], issue: datetime) -> dict:
+    """Latest METARs, keeping only reports observed AND received by `issue`."""
+    ids = ",".join("K" + s if len(s) == 3 else s for s in stations)
+    r = client.get(METAR_API, {"ids": ids, "format": "json", "hours": METAR_HOURS})
+    items = r.json() if r.status_code != 204 and r.text.strip() else []
+    df = from_aviationweather_json(items)
+    if df.empty:
+        return {}
+    t = pd.Timestamp(issue)
+    df = df[(df.index <= t) & (df["receipt"].isna() | (df["receipt"] <= t))]
+    return {s: g for s, g in df.groupby("station")}
+
+
+def fetch_hrrr_points(client, issue: datetime, st: pd.DataFrame, grid_cache: dict) -> tuple[pd.DataFrame, list]:
+    """HRRR f01-f04 from the usable cycle at the stations. A forecast hour that
+    fails is skipped (features use the hours that arrived) and recorded."""
+    cyc = hrrr.usable_cycle(issue)
+    frames, posted = [], []
+    for fh in hrrr.FORECAST_HOURS:
+        url = hrrr.sfc_url(cyc, fh)
+        meta: dict = {}
+        try:
+            grib, recs = hrrr.fetch_subset(client, url, meta=meta)
+            need_ll = "idx" not in grid_cache
+            fields, lat, lon = hrrr.decode(grib, recs, want_latlon=need_ll)
+        except Exception as e:  # noqa: BLE001
+            posted.append({"fh": fh, "url": url, "error": repr(e)[:200]})
+            continue
+        if need_ll:
+            grid_cache.update(idx=hrrr.nearest_indices(lat, lon, st["lat"].to_numpy(), st["lon"].to_numpy()),
+                              lat=lat, lon=lon)
+        frames.append(hrrr.extract(fields, grid_cache["idx"], st["station"].tolist(), cyc, fh,
+                                   grid_cache["lat"], grid_cache["lon"]))
+        posted.append({"fh": fh, "url": url, "last_modified": meta.get("last_modified")})
+    if not frames:
+        raise RuntimeError(f"no HRRR forecast hour available for cycle {cyc:%Y-%m-%d %H}z")
+    raw = pd.concat(frames, ignore_index=True)
+    for c in ("cycle", "valid"):
+        raw[c] = pd.to_datetime(raw[c], utc=True)
+    return pd.concat([raw[["station", "cycle", "fh", "valid"]], hrrr.ingredients_frame(raw)], axis=1), posted
+
+
+def archive_alerts(client, out_dir: Path, issue: datetime) -> int:
+    r = client.get(ALERTS_API, {"event": "Snow Squall Warning"},
+                   headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json"})
+    p = Path(out_dir) / "sqw" / f"sqw_{issue:%Y%m%dT%H%M}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(r.text)
+    return len(r.json().get("features", []))
+
+
+def archive_lamp(client, out_dir: Path, issue: datetime, stations: list[str]) -> int:
+    """Latest LAV run for every station (the mos.json API takes up to 6 at a time)."""
+    rows = []
+    icao = ["K" + s for s in stations]
+    for k in range(0, len(icao), 6):
+        r = client.get(LAMP_API, {"station": icao[k:k + 6], "model": "LAV"})
+        rows.extend(r.json().get("data", []))
+    p = Path(out_dir) / "lamp" / f"lav_{issue:%Y%m%dT%H%M}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(rows))
+    return len(rows)
+
+
+# ---------- the run -------------------------------------------------------------
+def run_once(now: datetime, stations: pd.DataFrame, model_dir: Path, client=None,
+             log_dir: Path = config.LIVE_LOG, archive_dir: Path | None = None,
+             grid_cache: dict | None = None, stations_csv: Path | None = None,
+             clock=_now) -> dict:
+    """One scheduled run. Safe to call several times per hour. Every run,
+    successful or not, is recorded in log_dir/runs.jsonl."""
+    log_dir = Path(log_dir)
+    issue = current_issue(now)
+    status = {"issue_utc": issue.isoformat(), "started_utc": now.isoformat(timespec="seconds"),
+              "code_commit": os.environ.get("GITHUB_SHA", "local"),
+              "run_id": os.environ.get("GITHUB_RUN_ID", ""), "written": 0}
+    try:
+        _run(issue, stations, Path(model_dir), client, log_dir, archive_dir, grid_cache,
+             stations_csv or (config.PROCESSED / "stations_v1.csv"), clock, status)
+    except Exception as e:  # noqa: BLE001
+        status["error"] = repr(e)[:300]
+        raise
+    finally:
+        status["finished_utc"] = clock().isoformat(timespec="seconds")
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with open(log_dir / "runs.jsonl", "a") as f:
+            f.write(json.dumps(status, default=str) + "\n")
+    return status
+
+
+def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, stations_csv, clock, status):
+    from .pipeline import load_bundle
+    client = client or PoliteClient(pause_s=1.0, backoff_s=5, max_retries=3)
+    archive_dir = Path(archive_dir or (log_dir.parent / "archive"))
+    path = log_path(issue, log_dir)
+    issue_s = issue.isoformat()
+    todo = [s for s in stations["station"] if (issue_s, s) not in logged_pairs(path)]
+    if not todo:
+        status["note"] = "already logged"
+        return
+    model_sha = verify_frozen(model_dir, stations_csv)
+    m, _, cals = load_bundle(model_dir)
+    obs_by = fetch_metars(client, stations["station"].tolist(), issue)
+    pts, posted = fetch_hrrr_points(client, issue, stations, grid_cache if grid_cache is not None else {})
+    status["hrrr_files"] = posted
+    nbrs = features.neighbors_table(stations)
+    by = features.group_points(pts)
+    rows = pd.DataFrame([features.build_row(s, pd.Timestamp(issue), obs_by, by, nbrs) for s in todo])
+    p = cals["model"].transform(m.predict(rows))
+    written = clock()
+    late = (written - issue) > timedelta(minutes=ON_TIME_MIN)
+    fh_used = ",".join(str(x["fh"]) for x in posted if "error" not in x)
+    out = []
+    for i, s in enumerate(todo):
+        o = obs_by.get(s)
+        latest = o.index.max() if o is not None and len(o) else None
+        out.append({"issue_utc": issue_s, "written_utc": written.isoformat(timespec="seconds"), "station": s,
+                    "hrrr_cycle_utc": hrrr.usable_cycle(issue).isoformat(), "hrrr_fh_used": fh_used,
+                    "metar_latest_utc": latest.isoformat() if latest is not None else "",
+                    "model_sha256": model_sha, "code_commit": status["code_commit"], "late": late,
+                    **{f"p_{h}": round(float(p.iloc[i][f"p_{h}"]), 6) for h in HORIZONS}})
+    status.update(written=append_rows(path, out), late=late,
+                  stations_without_metar=[s for s in todo if s not in obs_by])
+    # Archives are best-effort: a failure here must not lose the forecasts.
+    for name, fn in (("sqw", lambda: archive_alerts(client, archive_dir, issue)),
+                     ("lamp", lambda: archive_lamp(client, archive_dir, issue, stations["station"].tolist()))):
+        try:
+            status[f"archived_{name}"] = fn()
+        except Exception as e:  # noqa: BLE001
+            status[f"archive_{name}_error"] = repr(e)[:200]
+
+
+# ---------- uptime (Gate G3) ------------------------------------------------------
+def load_logs(log_dirs) -> pd.DataFrame:
+    """All forecast rows from one or more log folders (e.g. Actions + laptop).
+    Merge rule, fixed in advance: for each (issue, station) the EARLIEST
+    written row wins; later duplicates from another source are ignored."""
+    files = [f for d in log_dirs for f in sorted(Path(d).glob("forecasts_*.csv"))]
+    if not files:
+        return pd.DataFrame(columns=LOG_COLUMNS)
+    df = pd.concat([pd.read_csv(f).assign(source=str(f.parent)) for f in files], ignore_index=True)
+    df["issue_utc"] = pd.to_datetime(df["issue_utc"], utc=True)
+    df["written_utc"] = pd.to_datetime(df["written_utc"], utc=True)
+    return df.sort_values("written_utc").drop_duplicates(["issue_utc", "station"], keep="first")
+
+
+def uptime(log_dirs, start: datetime, end: datetime, n_stations: int, model_sha: str | None = None) -> dict:
+    """Share of scheduled issue times in [start, end) with ALL stations written
+    on time (written_utc - issue_utc <= 30 min), counting only rows from the
+    frozen model if model_sha is given."""
+    if isinstance(log_dirs, (str, Path)):
+        log_dirs = [log_dirs]
+    df = load_logs(log_dirs)
+    if model_sha is not None:
+        df = df[df["model_sha256"] == model_sha]
+    df = df[(df["written_utc"] - df["issue_utc"]) <= pd.Timedelta(minutes=ON_TIME_MIN)]
+    first = pd.Timestamp(start).floor("h") + pd.Timedelta(minutes=hrrr.ISSUE_MINUTE)
+    if first < pd.Timestamp(start):
+        first += pd.Timedelta(hours=1)
+    sched = pd.date_range(first, pd.Timestamp(end), freq="h", inclusive="left")
+    per = df.groupby("issue_utc")["station"].nunique()
+    ok = [t for t in sched if per.get(t, 0) >= n_stations]
+    missing = [t.isoformat() for t in sched if per.get(t, 0) < n_stations]
+    frac = len(ok) / len(sched) if len(sched) else float("nan")
+    return {"scheduled_hours": len(sched), "on_time_hours": len(ok), "uptime": frac,
+            "missed_or_partial": missing[:200], "G3_ok": bool(len(sched) and frac >= 0.95),
+            "note": "G3 also needs the live-data commit times to agree with written_utc"}

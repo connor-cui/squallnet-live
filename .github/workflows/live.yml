@@ -1,0 +1,73 @@
+# AI-assisted (Claude), 2026-11-25, see ai_log.md (revised after the Stage 3 audit)
+# Hourly live forecasts (Stage 3). Connor enables this; Claude does not push it.
+#
+# - Runs at :20, :35 and :50. Each run forecasts only the CURRENT issue time
+#   (HH:20); rows already logged are skipped, so the extra runs are a built-in
+#   watchdog for delayed or dropped schedules, and nothing is ever backfilled.
+# - Code and model come from the FREEZE TAG (repository variable FREEZE_REF,
+#   e.g. model-v1-frozen), never from the latest main, so the live model can't
+#   change mid-season. For the dry run before the freeze, set FREEZE_REF to the
+#   dry-run commit or tag.
+# - The forecast log, run records and archives are committed to the
+#   `live-data` branch (checked out in _livedata/, apart from data/).
+#   Protect that branch in GitHub settings: no force-push, no deletion.
+# - GitHub may disable schedules after 60 days without repository activity
+#   (UNVERIFIED whether data-branch pushes count): check weekly.
+name: live-forecast
+
+on:
+  schedule:
+    - cron: "20,35,50 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: live-forecast
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.FREEZE_REF }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install pinned packages
+        run: python -m pip install -r requirements.txt
+
+      - name: Check out the live-data branch (created on first run)
+        run: |
+          git config user.name "squallnet-live-bot"
+          git config user.email "actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin live-data; then
+            git fetch origin live-data
+            git worktree add -B live-data _livedata origin/live-data
+          else
+            git worktree add --orphan -b live-data _livedata
+          fi
+          mkdir -p _livedata/live/log
+
+      - name: Forecast the current hour
+        env:
+          PYTHONPATH: src
+          SQUALLNET_UA: ${{ secrets.SQUALLNET_UA }}
+        run: python -m squallnet.cli live-run --model-dir models/frozen --log-dir _livedata/live/log
+
+      - name: Commit the log (also after a failed run, to keep its record)
+        if: always()
+        run: |
+          cd _livedata
+          git add live
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -m "live forecasts $(date -u +%Y-%m-%dT%H:%MZ) run ${GITHUB_RUN_ID}"
+          for i in 1 2 3; do git push origin live-data && break; git pull --rebase origin live-data; done

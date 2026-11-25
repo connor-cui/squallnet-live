@@ -1,0 +1,22 @@
+# Large or re-downloadable data stays out of git
+data/raw/
+data/interim/
+data/holdout_2025_26/
+*.grib2
+*.idx
+*.nc
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+
+# Secrets (none should be needed; all data sources are public)
+.env
+*.key
+
+# Keep the forecast log, catalog and results tracked
+!live/log/
+!data/processed/
+!results/
