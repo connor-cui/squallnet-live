@@ -96,6 +96,35 @@ Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previo
    ```
    Also compare `written_utc` with the live-data commit times.
 
+## Stage 4 commands (Connor runs these during the season)
+
+Weekly, about 5 days behind (the IEM 1-minute data lags):
+```powershell
+& $py -m squallnet.cli download --winters 2026                                  # new 1-minute data
+& $py -m squallnet.cli catalog --live                                           # -> catalog_live.parquet (frozen label)
+& $py -m squallnet.cli lake-final --live --hrrr-archive <live-data>/live/archive/hrrr --lake-temps <lake_temps.csv>
+& $py -m squallnet.cli live-score --start 2026-12-15 --end <date> --model-dir models/frozen --log-dir <live-data>/live/log live/log_laptop `
+    --catalog data/processed/catalog_live_final.parquet --coverage data/processed/onemin_coverage_live.parquet `
+    --g2-report results/tables/g2_attempt1.json --lamp-dir <live-data>/live/archive/lamp
+```
+Once, for the held-out 2025–26 winter: run `download --winters 2025`, `metar-download --winters 2025`, then `catalog --holdout`, `lake-tasks --holdout`, the Colab notebook with `HOLDOUT = True`, `lake-final --holdout`, `sample-days --holdout --seed <seed>`, `hrrr-tasks --holdout`, the notebook again, and `build-features --holdout`. Finally `holdout-score --model-dir models/frozen --g2-report results/tables/g2_attempt1.json`. It runs once and refuses a second time. Don't open the holdout files before that.
+
+For the holdout's NWS comparison, give `holdout-score` the IEM warning archive for 2025–26 (`--warnings <sbw.geojson>`). That way everything is computed in its one run.
+
+Live-season NWS comparison after the season, using the IEM warning archive, not hourly snapshots:
+```powershell
+& $py -m squallnet.cli warnings-compare --start 2026-12-15 --end 2027-04-01 --log-dir <live-data>/live/log `
+    --catalog data/processed/catalog_live_final.parquet --coverage data/processed/onemin_coverage_live.parquet `
+    --warnings <sbw_2026_27.geojson>
+```
+
+Retrospective analyses: `ablations --model-dir models/frozen` (each learned part removed, 3 seeds, compared on 2024–25; heavy, so Colab is a better place) and `curves --model-dir models/frozen` (`results/figures/ingredient_*.png`; you write the interpretation).
+
+Decisions still open before the season:
+- `LIVE_LAMP_CATEGORY` in `season.py` (LAMP "yes" = visibility category ≤ 2).
+- Hourly LAMP: the live run archives LAMP from IEM, which may keep only the 00/06/12/18Z runs. A fair hourly LAMP baseline needs the hourly NOMADS files (format UNVERIFIED, not built yet). Otherwise report LAMP as 6-hourly and say so.
+- The live code is frozen with the model (its hash is in `freeze_record.json`). A mid-season bug fix therefore means a new, separately scored version, not a silent change.
+
 Before going public, decide whether `CLAUDE.md`, `notebook.md` and `ai_log.md` (your name, school details) belong in a public repository. Every weekly snapshot (a GitHub release or Zenodo) gives the log an outside timestamp.
 
 `requirements.in` lists the top-level packages; `requirements.txt` is the exact `pip freeze`. `tests/test_env.py` checks the environment.

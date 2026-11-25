@@ -45,9 +45,17 @@ ALERTS_API = "https://api.weather.gov/alerts/active"
 LAMP_API = "https://mesonet.agron.iastate.edu/api/1/mos.json"
 ON_TIME_MIN = 30
 METAR_HOURS = 6        # look-back covers the 3.6 h the features need, even for a late run
-FROZEN_FILES = ("squallnet.pt", "calibrators.pkl")            # what determines a live forecast
+FROZEN_FILES = ("squallnet.pt", "calibrators.pkl", "gbm.pkl")  # what determines a live forecast
+# The forecasting code is frozen too: a change to any of these files changes
+# live forecasts without changing the model hash (Stage 4 audit).
+CODE_FILES = ("features.py", "hrrr.py", "live.py", "obs.py", "thermo.py", "model.py", "gbm.py",
+              "evaluate.py", "dataset.py", "netclient.py", "pipeline.py", "config.py")
+# Baseline inputs are logged with every forecast, so the live-season baseline
+# comparison also uses only what was known before the weather.
+BASELINE_LOG = ["ssp_max_1h", "ssp_max_3h", "hrrr_vis_min_1h", "hrrr_vis_min_3h", "persist_vis_min_60"]
 LOG_COLUMNS = (["issue_utc", "written_utc", "station", "hrrr_cycle_utc", "hrrr_fh_used",
-                "metar_latest_utc", "model_sha256", "code_commit", "late"] + [f"p_{h}" for h in HORIZONS])
+                "metar_latest_utc", "model_sha256", "code_commit", "late"] + [f"p_{h}" for h in HORIZONS]
+               + [f"gbm_p_{h}" for h in HORIZONS] + BASELINE_LOG)
 # api.weather.gov requires a User-Agent; set SQUALLNET_UA (as a secret) to add
 # contact details, so nothing personal is committed.
 USER_AGENT = os.environ.get("SQUALLNET_UA", "SquallNet-Live (student research project)")
@@ -107,6 +115,7 @@ def freeze_record(model_dir: Path, stations_csv: Path, extra: dict | None = None
     rec = {"created_utc": _now().isoformat(timespec="seconds"),
            "files_sha256": {name: sha256(model_dir / name) for name in FROZEN_FILES},
            "stations_csv_sha256": sha256(stations_csv),
+           "code_sha256": code_sha256(),
            "python": sys.version.split()[0]}
     try:
         from importlib.metadata import version
@@ -120,6 +129,15 @@ def freeze_record(model_dir: Path, stations_csv: Path, extra: dict | None = None
     return rec
 
 
+def code_sha256() -> str:
+    h = hashlib.sha256()
+    here = Path(__file__).resolve().parent
+    for name in CODE_FILES:
+        h.update(name.encode())
+        h.update((here / name).read_bytes().replace(b"\r\n", b"\n"))   # same on Windows and Linux
+    return h.hexdigest()
+
+
 def verify_frozen(model_dir: Path, stations_csv: Path) -> str:
     """Compare the files with freeze_record.json; return the model hash."""
     p = Path(model_dir) / "freeze_record.json"
@@ -131,6 +149,8 @@ def verify_frozen(model_dir: Path, stations_csv: Path) -> str:
             raise FrozenModelError(f"{name} differs from the frozen record")
     if sha256(stations_csv) != rec["stations_csv_sha256"]:
         raise FrozenModelError("station list differs from the frozen record")
+    if "code_sha256" in rec and code_sha256() != rec["code_sha256"]:
+        raise FrozenModelError("forecasting code differs from the frozen record")
     return rec["files_sha256"]["squallnet.pt"]
 
 
@@ -236,7 +256,7 @@ def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, s
         status["note"] = "already logged"
         return
     model_sha = verify_frozen(model_dir, stations_csv)
-    m, _, cals = load_bundle(model_dir)
+    m, g, cals = load_bundle(model_dir)
     obs_by = fetch_metars(client, stations["station"].tolist(), issue)
     pts, posted = fetch_hrrr_points(client, issue, stations, grid_cache if grid_cache is not None else {})
     status["hrrr_files"] = posted
@@ -244,6 +264,7 @@ def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, s
     by = features.group_points(pts)
     rows = pd.DataFrame([features.build_row(s, pd.Timestamp(issue), obs_by, by, nbrs) for s in todo])
     p = cals["model"].transform(m.predict(rows))
+    pg = cals["gbm"].transform(g.predict(rows))
     written = clock()
     late = (written - issue) > timedelta(minutes=ON_TIME_MIN)
     fh_used = ",".join(str(x["fh"]) for x in posted if "error" not in x)
@@ -255,9 +276,23 @@ def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, s
                     "hrrr_cycle_utc": hrrr.usable_cycle(issue).isoformat(), "hrrr_fh_used": fh_used,
                     "metar_latest_utc": latest.isoformat() if latest is not None else "",
                     "model_sha256": model_sha, "code_commit": status["code_commit"], "late": late,
-                    **{f"p_{h}": round(float(p.iloc[i][f"p_{h}"]), 6) for h in HORIZONS}})
+                    # full precision: calibrated forecasts sit on exact isotonic steps,
+                    # and rounding can move them across the G2 threshold
+                    **{f"p_{h}": float(p.iloc[i][f"p_{h}"]) for h in HORIZONS},
+                    **{f"gbm_p_{h}": float(pg.iloc[i][f"p_{h}"]) for h in HORIZONS},
+                    **{c: (None if pd.isna(rows.iloc[i][c]) else round(float(rows.iloc[i][c]), 4))
+                       for c in BASELINE_LOG}})
     status.update(written=append_rows(path, out), late=late,
                   stations_without_metar=[s for s in todo if s not in obs_by])
+    # Keep this hour's HRRR station values: the final lake-effect rule for the
+    # live-season label needs 850 hPa temperature at each onset.
+    try:
+        hp = archive_dir / "hrrr" / f"hrrr_{issue:%Y%m%dT%H%M}.parquet"
+        hp.parent.mkdir(parents=True, exist_ok=True)
+        if not hp.exists():
+            pts.to_parquet(hp, index=False)
+    except Exception as e:  # noqa: BLE001
+        status["archive_hrrr_error"] = repr(e)[:200]
     # Archives are best-effort: a failure here must not lose the forecasts.
     for name, fn in (("sqw", lambda: archive_alerts(client, archive_dir, issue)),
                      ("lamp", lambda: archive_lamp(client, archive_dir, issue, stations["station"].tolist()))):
@@ -268,7 +303,7 @@ def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, s
 
 
 # ---------- uptime (Gate G3) ------------------------------------------------------
-def load_logs(log_dirs) -> pd.DataFrame:
+def load_logs(log_dirs, model_sha: str | None = None) -> pd.DataFrame:
     """All forecast rows from one or more log folders (e.g. Actions + laptop).
     Merge rule, fixed in advance: for each (issue, station) the EARLIEST
     written row wins; later duplicates from another source are ignored."""
@@ -278,6 +313,8 @@ def load_logs(log_dirs) -> pd.DataFrame:
     df = pd.concat([pd.read_csv(f).assign(source=str(f.parent)) for f in files], ignore_index=True)
     df["issue_utc"] = pd.to_datetime(df["issue_utc"], utc=True)
     df["written_utc"] = pd.to_datetime(df["written_utc"], utc=True)
+    if model_sha is not None:          # filter BEFORE removing duplicates
+        df = df[df["model_sha256"] == model_sha]
     return df.sort_values("written_utc").drop_duplicates(["issue_utc", "station"], keep="first")
 
 
@@ -287,9 +324,7 @@ def uptime(log_dirs, start: datetime, end: datetime, n_stations: int, model_sha:
     frozen model if model_sha is given."""
     if isinstance(log_dirs, (str, Path)):
         log_dirs = [log_dirs]
-    df = load_logs(log_dirs)
-    if model_sha is not None:
-        df = df[df["model_sha256"] == model_sha]
+    df = load_logs(log_dirs, model_sha)
     df = df[(df["written_utc"] - df["issue_utc"]) <= pd.Timedelta(minutes=ON_TIME_MIN)]
     first = pd.Timestamp(start).floor("h") + pd.Timedelta(minutes=hrrr.ISSUE_MINUTE)
     if first < pd.Timestamp(start):

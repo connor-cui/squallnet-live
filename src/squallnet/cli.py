@@ -1,9 +1,14 @@
 # AI-assisted (Claude), 2026-11-25, see ai_log.md
-"""Command line for Stage 1. Connor runs every command that touches real data.
+"""Command line. Connor runs every command that touches real data.
 
 From the project folder (PowerShell):
   $env:PYTHONPATH = "src"
   D:\\claude\\venvs\\squallnet\\Scripts\\python.exe -m squallnet.cli <command> ...
+
+`--holdout` (on catalog, lake-tasks, lake-final, sample-days, hrrr-tasks,
+build-features) works on the held-out 2025-26 winter only, keeps every file in
+data/holdout_2025_26/, and uses the FROZEN label. Then `holdout-score` scores
+it once.
 """
 from __future__ import annotations
 
@@ -12,12 +17,38 @@ import json
 import logging
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 
 from . import config
 
+HOLDOUT_W = config.SPLITS["holdout"][0]
 
+
+# ---------- helpers ----------------------------------------------------------
+def _base(a) -> Path:
+    """Folder for catalog/day-sample/task files: processed/ or the holdout folder."""
+    return config.HOLDOUT if getattr(a, "holdout", False) else config.PROCESSED
+
+
+def _hrrr_dir(a) -> Path:
+    return (config.HOLDOUT / "hrrr_points") if getattr(a, "holdout", False) else config.RAW_HRRR
+
+
+def _stations(a):
+    t = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    t = t[t["covers_study"]]
+    return a.stations or t["station"].tolist()
+
+
+def _holdout_banner(a):
+    if getattr(a, "holdout", False):
+        print(f"HOLDOUT MODE: winter {HOLDOUT_W}-{HOLDOUT_W - 1999}; files in {config.HOLDOUT}. "
+              "Do not look at these results or events until holdout-score.")
+
+
+# ---------- Stage 1 ----------------------------------------------------------
 def cmd_stations(a):
     from .stations import fetch_v1
     t = fetch_v1()
@@ -27,12 +58,6 @@ def cmd_stations(a):
           f"{int(t['covers_study'].sum())} cover 2020-21..2025-26 -> {out}")
 
 
-def _stations(a):
-    t = pd.read_csv(config.PROCESSED / "stations_v1.csv")
-    t = t[t["covers_study"]]
-    return a.stations or t["station"].tolist()
-
-
 def cmd_download(a):
     from .download import download_onemin
     n = download_onemin(_stations(a), a.winters)
@@ -40,11 +65,11 @@ def cmd_download(a):
 
 
 def cmd_vis_calibrate(a):
+    import gzip
     from . import visibility
     from .asos1min import parse_csv
     from .download import METAR_URL, metar_params, parse_metar_csv
     from .netclient import PoliteClient
-    import gzip
     ms = datetime.strptime(a.month, "%Y-%m").replace(tzinfo=timezone.utc)
     w = config.winter_of(ms)
     config.assert_not_holdout([w])
@@ -58,11 +83,11 @@ def cmd_vis_calibrate(a):
     om = om.rename(columns={"vis_coeff": "coeff", "vis_nd": "nd"})[["coeff", "nd"]]
     ets = (ms + pd.offsets.MonthBegin(1)).to_pydatetime()
     text = PoliteClient().get(METAR_URL, metar_params(a.station, ms, ets)).text
-    metar = parse_metar_csv(text)
-    pairs = visibility.pair_with_metar(om, metar)
+    pairs = visibility.pair_with_metar(om, parse_metar_csv(text))
     cal = visibility.fit_calibration(pairs, source=f"{a.station} {a.month}")
     cal.save(config.PROCESSED / "vis_calibration.json")
-    print(json.dumps({"calibration": cal.__dict__, "agreement": visibility.agreement(pairs, cal)}, indent=2, default=str))
+    print(json.dumps({"calibration": cal.__dict__, "agreement": visibility.agreement(pairs, cal)},
+                     indent=2, default=str))
 
 
 def cmd_sectors(a):
@@ -78,19 +103,36 @@ def cmd_sectors(a):
 def cmd_catalog(a):
     from collections import Counter
     from .catalog import build_catalog
+    _holdout_banner(a)
     sec = pd.read_csv(config.PROCESSED / "lake_sectors.csv")
     full = sec[sec["lake_sector"] == json.dumps([[0.0, 360.0]])]
     if len(full):
         print(f"WARNING: full-circle lake sector at {full['station'].tolist()}; check these by hand")
+    if a.holdout and a.live:
+        raise SystemExit("use --holdout or --live, not both")
+    winters = [HOLDOUT_W] if a.holdout else (config.SPLITS["live"] if a.live else a.winters)
     stats, cov = Counter(), []
-    cat = build_catalog(_stations(a), a.winters, sector_table=sec, stats=stats, coverage_out=cov)
-    out = config.PROCESSED / "catalog.parquet"
+    cat = build_catalog(_stations(a), winters, sector_table=sec, stats=stats, coverage_out=cov,
+                        allow_holdout=a.holdout)
+    if a.holdout or a.live:   # holdout and live winters carry the SAME (frozen) label as training
+        train_cat = config.PROCESSED / "catalog.parquet"
+        v_train = set(pd.read_parquet(train_cat)["label_version"]) if train_cat.exists() else set()
+        if len(cat) and set(cat["label_version"]) != v_train:
+            raise SystemExit("holdout label_version differs from the training catalog: label, "
+                             "calibration or lake table changed since the freeze")
+    base = _base(a)
+    base.mkdir(parents=True, exist_ok=True)
+    sfx = "_live" if a.live else ""          # never overwrite the training catalog
+    out = base / f"catalog{sfx}.parquet"
     cat.to_parquet(out, index=False)
     if cov:
-        pd.concat(cov, ignore_index=True).to_parquet(config.PROCESSED / "onemin_coverage.parquet", index=False)
-    (config.PROCESSED / "catalog_rejections.json").write_text(json.dumps(dict(stats), indent=2))
-    print(f"{len(cat)} onsets, {int(cat['strict'].sum()) if len(cat) else 0} strict -> {out}")
-    print("candidate rejections:", json.dumps(dict(stats)))
+        pd.concat(cov, ignore_index=True).to_parquet(base / f"onemin_coverage{sfx}.parquet", index=False)
+    (base / f"catalog_rejections{sfx}.json").write_text(json.dumps(dict(stats), indent=2))
+    if a.holdout:
+        print(f"holdout catalog written -> {out} (counts not shown, on purpose)")
+    else:
+        print(f"{len(cat)} onsets, {int(cat['strict'].sum()) if len(cat) else 0} strict -> {out}")
+        print("candidate rejections:", json.dumps(dict(stats)))
 
 
 def cmd_g1(a):
@@ -116,21 +158,40 @@ def cmd_handcheck(a):
                     config.PROCESSED / "handcheck.csv", a.n, a.seed)
 
 
+# ---------- Stage 2 ----------------------------------------------------------
 def cmd_lake_tasks(a):
     from .pipeline import lake_tasks
-    t = lake_tasks(pd.read_parquet(config.PROCESSED / "catalog.parquet"))
-    out = config.PROCESSED / "lake_hrrr_tasks.csv"
+    _holdout_banner(a)
+    t = lake_tasks(pd.read_parquet(_base(a) / "catalog.parquet"))
+    out = _base(a) / "lake_hrrr_tasks.csv"
     t.to_csv(out, index=False)
+    if a.holdout:
+        print(f"holdout lake tasks written -> {out}"); return
     print(f"{len(t)} HRRR files for provisional lake-effect onsets -> {out} (run the Colab notebook with this file)")
 
 
 def cmd_lake_final(a):
     from .pipeline import lake_final
-    cat = pd.read_parquet(config.PROCESSED / "catalog.parquet")
-    pts = pd.concat([pd.read_parquet(p) for p in sorted(config.RAW_HRRR.glob("lake_*.parquet"))], ignore_index=True)
+    _holdout_banner(a)
+    sfx = "_live" if a.live else ""
+    cat = pd.read_parquet(_base(a) / f"catalog{sfx}.parquet")
+    if a.live and not a.hrrr_archive:
+        raise SystemExit("--live needs --hrrr-archive <live-data>/live/archive/hrrr")
+    if a.live:   # live season: HRRR values archived by every live run
+        files = sorted(Path(a.hrrr_archive).glob("hrrr_*.parquet"))
+    else:
+        files = sorted(_hrrr_dir(a).glob("lake_*.parquet"))
+    pts = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True) if files else \
+        pd.DataFrame(columns=["station", "cycle", "TMP:850 mb"])
     out = lake_final(cat, pts, pd.read_csv(a.lake_temps), pd.read_csv(config.PROCESSED / "lake_sectors.csv"))
-    path = config.PROCESSED / "catalog_final.parquet"
+    path = _base(a) / f"catalog{sfx}_final.parquet"
     out.to_parquet(path, index=False)
+    if a.holdout:
+        lk = out["lake_effect"].astype(bool)
+        known = 1 - out.loc[lk, "lake_rule_unknown"].mean() if lk.any() else 1.0
+        print(f"holdout final catalog written -> {path}; share of lake candidates with known "
+              f"temperatures: {known:.0%} (if low, the lake-temperature file may not cover 2025-26)")
+        return
     print(json.dumps({"label_version": out["label_version"].iloc[0],
                       "lake_effect_provisional": int(out["lake_effect"].sum()),
                       "lake_effect_final": int(out["lake_effect_final"].sum()),
@@ -141,19 +202,25 @@ def cmd_lake_final(a):
 
 def cmd_sample_days(a):
     from .pipeline import make_day_sample
-    cat = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
-    d = make_day_sample(cat, a.winters, a.n_nonevent, a.seed)
-    out = config.PROCESSED / "day_sample.csv"
+    _holdout_banner(a)
+    cat = pd.read_parquet(_base(a) / "catalog_final.parquet")
+    winters = [HOLDOUT_W] if a.holdout else a.winters
+    d = make_day_sample(cat, winters, a.n_nonevent, a.seed, allow_holdout=a.holdout)
+    out = _base(a) / "day_sample.csv"
     d.to_csv(out, index=False)
+    if a.holdout:
+        print(f"holdout day sample written -> {out}"); return
     print(f"{int(d['event_day'].sum())} event days + {int((~d['event_day']).sum())} sampled days -> {out}")
 
 
 def cmd_hrrr_tasks(a):
     from .pipeline import hrrr_tasks
-    d = pd.read_csv(config.PROCESSED / "day_sample.csv")
+    d = pd.read_csv(_base(a) / "day_sample.csv")
     t = hrrr_tasks(d)
-    out = config.PROCESSED / "hrrr_tasks.csv"
+    out = _base(a) / "hrrr_tasks.csv"
     t.to_csv(out, index=False)
+    if a.holdout:
+        print(f"holdout HRRR tasks written -> {out}"); return
     print(f"{len(t)} HRRR files (cycle x forecast hour) to extract on Colab -> {out}")
 
 
@@ -167,23 +234,33 @@ def cmd_metar(a):
 
 def cmd_features(a):
     from . import pipeline
-    cat = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
-    days = pd.read_csv(config.PROCESSED / "day_sample.csv", parse_dates=["day"])
-    cov_p = config.PROCESSED / "onemin_coverage.parquet"
+    _holdout_banner(a)
+    winter = HOLDOUT_W if a.holdout else a.winter
+    if winter is None:
+        raise SystemExit("give --winter (or --holdout)")
+    base = _base(a)
+    cat = pd.read_parquet(base / "catalog_final.parquet")
+    if a.holdout:   # same FINAL label definition as training
+        v_train = set(pd.read_parquet(config.PROCESSED / "catalog_final.parquet")["label_version"])
+        if len(cat) and set(cat["label_version"]) != v_train:
+            raise SystemExit("holdout final label differs from the training final label")
+    days = pd.read_csv(base / "day_sample.csv", parse_dates=["day"])
+    cov_p = base / "onemin_coverage.parquet"
     cov = pd.read_parquet(cov_p) if cov_p.exists() else None
     if cov is None:
         print("WARNING: no onemin_coverage.parquet; station outages will look like 'no squall'")
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
     st = st[st["covers_study"]]
-    files = sorted(config.RAW_HRRR.glob(f"hrrr_w{a.winter}_*.parquet"))
+    files = sorted(_hrrr_dir(a).glob(f"hrrr_w{winter}_*.parquet"))
     if not files:
-        raise SystemExit(f"no HRRR point files for winter {a.winter} in {config.RAW_HRRR}")
+        raise SystemExit(f"no HRRR point files for winter {winter} in {_hrrr_dir(a)}")
     pts = pipeline.load_hrrr_points(files)
-    df = pipeline.build_features(a.winter, days, cat, st, pipeline.load_metars(st.station, a.winter), pts,
-                                 coverage=cov)
-    out = pipeline.features_path(a.winter)
+    df = pipeline.build_features(winter, days, cat, st, pipeline.load_metars(st.station, winter), pts,
+                                 coverage=cov, allow_holdout=a.holdout)
+    out = pipeline.features_path(winter)
     df.to_parquet(out, index=False)
-    print(f"{len(df)} station-hours, {int(df['y_60'].sum())} with onset within 60 min -> {out}")
+    print(f"{len(df)} station-hours -> {out}" if a.holdout else
+          f"{len(df)} station-hours, {int(df['y_60'].sum())} with onset within 60 min -> {out}")
 
 
 def cmd_train(a):
@@ -198,8 +275,8 @@ def cmd_g2(a):
     print("Also run the leakage test: pytest tests/test_features.py")
 
 
+# ---------- Stage 3 ----------------------------------------------------------
 def cmd_live_run(a):
-    from pathlib import Path
     from .live import run_once
     st_csv = config.PROCESSED / "stations_v1.csv"
     st = pd.read_csv(st_csv)
@@ -218,7 +295,6 @@ def cmd_uptime(a):
 
 
 def cmd_freeze(a):
-    from pathlib import Path
     from .live import freeze_record, sha256
     md = Path(a.model_dir)
     out = md / "freeze_record.json"
@@ -239,10 +315,64 @@ def cmd_freeze(a):
     print("Now (Connor): copy these files to models/frozen/ if they aren't there, write the hashes in\n"
           "notebook.md, commit, and tag the commit:  git tag -a model-v1-frozen -m \"frozen live model\"")
 
+
+# ---------- Stage 4 ----------------------------------------------------------
+def cmd_live_score(a):
+    from .season import weekly_score
+    cat = pd.read_parquet(Path(a.catalog))
+    cov = pd.read_parquet(Path(a.coverage))
+    g2 = json.loads(Path(a.g2_report).read_text())
+    freeze = json.loads((Path(a.model_dir) / "freeze_record.json").read_text())
+    r = weekly_score(a.log_dir, cat, cov, g2, freeze, pd.Timestamp(a.start, tz="UTC"),
+                     pd.Timestamp(a.end, tz="UTC"), lamp_dir=Path(a.lamp_dir) if a.lamp_dir else None)
+    out = config.RESULTS / "tables" / f"live_{a.start}_{a.end}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(r, indent=2, default=str))
+    print(json.dumps({k: r.get(k) for k in ("n_rows", "onsets_60", "methods", "lead_time_min", "note")},
+                     indent=2, default=str))
+
+
+def cmd_holdout_score(a):
+    from .season import holdout_score
+    from .sqw import parse_sbw_geojson
+    w = parse_sbw_geojson(json.loads(Path(a.warnings).read_text())) if a.warnings else None
+    r = holdout_score(Path(a.model_dir), Path(a.g2_report), warnings=w)
+    print(json.dumps({k: r[k] for k in ("rows_used", "methods", "brier_60")}, indent=2, default=str))
+    print("Write today's date and this result file's name in notebook.md: the holdout has now been used.")
+
+
+def cmd_ablations(a):
+    from .season import ablations
+    print(json.dumps(ablations(seeds=tuple(a.seeds), model_dir=Path(a.model_dir)), indent=2, default=str))
+
+
+def cmd_warnings_compare(a):
+    from .season import live_frame, warning_comparison
+    from .sqw import parse_sbw_geojson
+    freeze = json.loads((Path(a.model_dir) / "freeze_record.json").read_text())
+    cat = pd.read_parquet(Path(a.catalog))
+    cov = pd.read_parquet(Path(a.coverage))
+    df = live_frame(a.log_dir, cat, cov, freeze["files_sha256"]["squallnet.pt"],
+                    pd.Timestamp(a.start, tz="UTC"), pd.Timestamp(a.end, tz="UTC"), freeze["created_utc"])
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    r = warning_comparison(df, cat, parse_sbw_geojson(json.loads(Path(a.warnings).read_text())),
+                           st[st["covers_study"]], coverage=cov)
+    print(json.dumps(r, indent=2, default=str))
+
+
+def cmd_curves(a):
+    from .pipeline import features_path
+    from .season import plot_ingredient_curves
+    tr = pd.concat([pd.read_parquet(features_path(w)) for w in config.SPLITS["train"]], ignore_index=True)
+    for p in plot_ingredient_curves(Path(a.model_dir), tr):
+        print(p)
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    hold = dict(action="store_true", help="work on the held-out 2025-26 winter (files in data/holdout_2025_26/)")
     sub.add_parser("stations").set_defaults(f=cmd_stations)
     p = sub.add_parser("download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_download)
@@ -251,26 +381,29 @@ def main(argv=None):
     p = sub.add_parser("sectors"); p.add_argument("--lakes", required=True, help="lake polygons GeoJSON")
     p.add_argument("--fetch-km", type=float, default=50.0); p.set_defaults(f=cmd_sectors)
     p = sub.add_parser("catalog"); p.add_argument("--winters", type=int, nargs="+", default=config.HANDCHECK_WINTERS)
-    p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_catalog)
+    p.add_argument("--stations", nargs="*"); p.add_argument("--holdout", **hold)
+    p.add_argument("--live", action="store_true", help="the live 2026-27 winter -> catalog_live.parquet")
+    p.set_defaults(f=cmd_catalog)
     sub.add_parser("g1-report").set_defaults(f=cmd_g1)
     p = sub.add_parser("handcheck")
     p.add_argument("--n", type=int, default=150, help="queue size, drawn once; G1 uses the first 50")
     p.add_argument("--seed", type=int, required=True, help="write the seed in notebook.md")
     p.set_defaults(f=cmd_handcheck)
     # ---- Stage 2 ----
-    sub.add_parser("lake-tasks").set_defaults(f=cmd_lake_tasks)
-    p = sub.add_parser("lake-final")
+    p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_tasks)
+    p = sub.add_parser("lake-final"); p.add_argument("--holdout", **hold)
+    p.add_argument("--live", action="store_true"); p.add_argument("--hrrr-archive", help="live archive/hrrr folder (with --live)")
     p.add_argument("--lake-temps", required=True, help="CSV: date, lake, temp_c (e.g. GLSEA daily lake means)")
     p.set_defaults(f=cmd_lake_final)
     p = sub.add_parser("sample-days"); p.add_argument("--winters", type=int, nargs="+",
                                                       default=[2020, 2021, 2022, 2023, 2024])
     p.add_argument("--n-nonevent", type=int, default=40); p.add_argument("--seed", type=int, required=True)
-    p.set_defaults(f=cmd_sample_days)
-    p = sub.add_parser("hrrr-tasks"); p.set_defaults(f=cmd_hrrr_tasks)
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_sample_days)
+    p = sub.add_parser("hrrr-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_tasks)
     p = sub.add_parser("metar-download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_metar)
-    p = sub.add_parser("build-features"); p.add_argument("--winter", type=int, required=True)
-    p.set_defaults(f=cmd_features)
+    p = sub.add_parser("build-features"); p.add_argument("--winter", type=int)
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_features)
     p = sub.add_parser("train"); p.add_argument("--seed", type=int, default=0); p.set_defaults(f=cmd_train)
     p = sub.add_parser("g2-report"); p.add_argument("--model-dir", required=True)
     p.add_argument("--attempt", type=int, required=True, choices=[1, 2]); p.set_defaults(f=cmd_g2)
@@ -283,6 +416,24 @@ def main(argv=None):
     p = sub.add_parser("freeze"); p.add_argument("--model-dir", required=True)
     p.add_argument("--g2-report", required=True, help="results/tables/g2_attemptN.json of the model that passed")
     p.set_defaults(f=cmd_freeze)
+    # ---- Stage 4 ----
+    p = sub.add_parser("live-score"); p.add_argument("--start", required=True); p.add_argument("--end", required=True)
+    p.add_argument("--log-dir", nargs="+", required=True)
+    p.add_argument("--catalog", required=True, help="live-winter catalog (frozen label)")
+    p.add_argument("--coverage", required=True, help="live-winter onemin_coverage_live.parquet")
+    p.add_argument("--g2-report", required=True); p.add_argument("--lamp-dir")
+    p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_live_score)
+    p = sub.add_parser("holdout-score"); p.add_argument("--model-dir", required=True)
+    p.add_argument("--g2-report", required=True)
+    p.add_argument("--warnings", help="IEM sbw_interval GeoJSON for 2025-26 (NWS comparison in the same run)")
+    p.set_defaults(f=cmd_holdout_score)
+    p = sub.add_parser("ablations"); p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_ablations)
+    p = sub.add_parser("warnings-compare"); p.add_argument("--start", required=True); p.add_argument("--end", required=True)
+    p.add_argument("--log-dir", nargs="+", required=True); p.add_argument("--catalog", required=True)
+    p.add_argument("--coverage", required=True); p.add_argument("--warnings", required=True, help="IEM sbw_interval GeoJSON")
+    p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_warnings_compare)
+    p = sub.add_parser("curves"); p.add_argument("--model-dir", required=True); p.set_defaults(f=cmd_curves)
     a = ap.parse_args(argv)
     a.f(a)
 

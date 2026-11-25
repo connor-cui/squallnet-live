@@ -58,10 +58,11 @@ def _log_fetch(log_path: Path, **row) -> None:
 
 
 def download_station_month(client: PoliteClient, station: str, month_start: datetime,
-                           raw_dir: Path) -> Path | None:
-    """Fetch one station-month unless cached. Returns path, or None if skipped."""
+                           raw_dir: Path, refresh: bool = False) -> Path | None:
+    """Fetch one station-month unless cached (refresh=True fetches again, for
+    months still filling up). Returns path, or None if skipped."""
     out = cache_path(raw_dir, station, month_start)
-    if out.exists() and out.stat().st_size > 0:
+    if out.exists() and out.stat().st_size > 0 and not refresh:
         return None
     r = client.get(ONEMIN_URL, onemin_params(station, month_start))
     text = r.text
@@ -78,14 +79,23 @@ def download_station_month(client: PoliteClient, station: str, month_start: date
     return out
 
 
-def download_onemin(stations: list[str], winters: list[int], client: PoliteClient | None = None) -> int:
+def download_onemin(stations: list[str], winters: list[int], client: PoliteClient | None = None,
+                   now: datetime | None = None) -> int:
+    """For the live winter, months that started less than 45 days ago are
+    fetched again every time (IEM fills them in with a ~5-day lag); months not
+    started yet are skipped. Past winters are fetched once."""
     client = client or PoliteClient()
+    now = now or datetime.now(timezone.utc)
     n = 0
     for w in winters:
         d = raw_dir_for(w)
+        live = w in config.SPLITS["live"]
         for s in stations:
             for ms in config.month_starts(w):
-                if download_station_month(client, s, ms, d) is not None:
+                if live and ms > now:
+                    continue
+                refresh = live and (now - ms).days < 45
+                if download_station_month(client, s, ms, d, refresh=refresh) is not None:
                     n += 1
     return n
 
@@ -103,9 +113,8 @@ def download_metar_winter(client: PoliteClient, station: str, winter: int) -> Pa
     """All routine + special METARs for one station-winter (model inputs)."""
     from .obs import IEM_DATA_VARS
     from .pipeline import metar_path
-    out = metar_path(station, winter)
-    if winter in config.SPLITS["holdout"]:        # holdout files live apart
-        out = config.HOLDOUT / "metar" / out.name
+    out = metar_path(station, winter)              # holdout files live apart
+
     if out.exists() and out.stat().st_size > 0:
         return None
     lo, hi = config.winter_bounds(winter)

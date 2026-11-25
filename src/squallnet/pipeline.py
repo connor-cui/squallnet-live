@@ -65,7 +65,11 @@ def lake_final(catalog: pd.DataFrame, lake_points: pd.DataFrame, lake_temps: pd.
     on = pd.to_datetime(cat["onset"], utc=True)
     pts = lake_points.copy()
     pts["cycle"] = pd.to_datetime(pts["cycle"], utc=True)
-    t850 = dict(zip(zip(pts["station"], pts["cycle"]), pts["TMP:850 mb"] - 273.15))
+    if "fh" in pts:          # same input as training: forecast hour 1 of the usable cycle
+        pts = pts[pts["fh"] == 1]
+    # Colab lake files carry raw GRIB fields (K); live archives carry t850_c (degC)
+    t850_col = pts["t850_c"] if "t850_c" in pts else pts["TMP:850 mb"] - 273.15
+    t850 = dict(zip(zip(pts["station"], pts["cycle"]), t850_col))
     lt = lake_temps.assign(date=pd.to_datetime(lake_temps["date"]).dt.date)
     lt = lt.set_index(["date", "lake"])["temp_c"]
     lakes_of = {r.station: json.loads(r.lakes) if isinstance(r.lakes, str) else []
@@ -79,17 +83,32 @@ def lake_final(catalog: pd.DataFrame, lake_points: pd.DataFrame, lake_temps: pd.
         temps = [lt.get((t.date(), name), np.nan) for name in lakes_of.get(s, [])]
         l_list.append(np.nanmax(temps) if temps and not np.all(np.isnan(temps)) else np.nan)
     out = apply_final_rule(cat, pd.Series(t_list, index=cat.index), pd.Series(l_list, index=cat.index))
-    h = hashlib.sha256()
-    h.update(str(sorted(cat["label_version"].unique())).encode())
-    h.update(pd.Series(t_list).round(3).to_csv(index=False).encode())
-    h.update(pd.Series(l_list).round(3).to_csv(index=False).encode())
-    out["label_version"] = "final-" + h.hexdigest()[:12]
+    out["label_version_provisional"] = cat["label_version"]
+    out["label_version"] = final_label_version(sorted(cat["label_version"].unique()))
+    d = hashlib.sha256()             # the inputs this winter used (differs per winter by design)
+    d.update(pd.Series(t_list).round(3).to_csv(index=False).encode())
+    d.update(pd.Series(l_list).round(3).to_csv(index=False).encode())
+    out["lake_inputs_sha"] = d.hexdigest()[:12]
     return out
 
 
+def final_label_version(provisional_versions) -> str:
+    """Identity of the FINAL label DEFINITION: the provisional label (params,
+    code, visibility calibration, lake sectors) plus the final lake rule's code
+    and threshold. The same for every winter labeled with the frozen label."""
+    import inspect
+    from . import lakefinal
+    h = hashlib.sha256()
+    h.update(str(list(provisional_versions)).encode())
+    h.update(inspect.getsource(lakefinal).encode())
+    h.update(repr(lakefinal.LAKE_850_DT_C).encode())
+    return "final-" + h.hexdigest()[:12]
+
+
 # ---------- day sample and HRRR tasks ---------------------------------------
-def make_day_sample(catalog: pd.DataFrame, winters, n_nonevent: int, seed: int) -> pd.DataFrame:
-    _guard(winters)
+def make_day_sample(catalog: pd.DataFrame, winters, n_nonevent: int, seed: int,
+                    allow_holdout: bool = False) -> pd.DataFrame:
+    _guard(winters, allow_holdout)
     if not str(catalog["label_version"].iloc[0]).startswith("final-"):
         raise ValueError("sample days only from the FINAL label (run lake-final first)")
     return pd.concat([dataset.sample_days(catalog, w, n_nonevent, seed + w) for w in winters],
@@ -111,6 +130,9 @@ def hrrr_tasks(days: pd.DataFrame, fhs=hrrr.FORECAST_HOURS) -> pd.DataFrame:
 
 # ---------- inputs -----------------------------------------------------------
 def metar_path(station: str, winter: int) -> Path:
+    """Holdout-winter METARs live in data/holdout_2025_26/metar/, apart from training files."""
+    if winter in config.SPLITS["holdout"]:
+        return config.HOLDOUT / "metar" / f"{station}_{winter}.csv.gz"
     return METAR_DIR / f"{station}_{winter}.csv.gz"
 
 

@@ -43,8 +43,11 @@ def parse_sbw_geojson(gj: dict) -> list[dict]:
         # later of the two.
         ends = [t for t in (_get(p, ("polygon_end", "utc_polygon_end")), _get(p, ("expire", "utc_expire")))
                 if pd.notna(t)]
-        out.append({"begin": _get(p, BEGIN_KEYS), "end": max(ends) if ends else pd.NaT,
-                    "wfo": p.get("wfo"), "rings": [np.asarray(poly[0], float)[:, :2] for poly in polys]})
+        begin = _get(p, BEGIN_KEYS)
+        out.append({"begin": begin, "end": max(ends) if ends else pd.NaT,
+                    "wfo": p.get("wfo"), "eventid": p.get("eventid"),
+                    "year": p.get("vtec_year") or (begin.year if pd.notna(begin) else None),
+                    "rings": [np.asarray(poly[0], float)[:, :2] for poly in polys]})
     return out
 
 

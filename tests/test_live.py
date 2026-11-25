@@ -200,18 +200,22 @@ def test_uptime_merges_laptop_log_and_filters_model(tmp_path):
     _rows([3], [1], sha="dry-run").to_csv(b / "forecasts_202201b.csv", index=False)      # other model, earlier
     win = (datetime(2022, 1, 15, 0, 0, tzinfo=UTC), datetime(2022, 1, 15, 4, 0, tzinfo=UTC))
     assert live.uptime([a], *win, 2)["on_time_hours"] == 3
-    assert live.uptime([a, b], *win, 2, model_sha="m1")["on_time_hours"] == 3     # earliest row wins: hour 3 is dry-run
+    # model filter BEFORE de-duplication: the earlier dry-run row at hour 3 does
+    # not hide the frozen model's on-time row (Stage 4 audit)
+    assert live.uptime([a, b], *win, 2, model_sha="m1")["on_time_hours"] == 4
     assert live.uptime([a, b], *win, 2)["on_time_hours"] == 4
 
 
 def test_freeze_record_covers_model_calibrator_and_stations(tmp_path):
     (tmp_path / "squallnet.pt").write_bytes(b"abc")
     (tmp_path / "calibrators.pkl").write_bytes(b"xyz")
+    (tmp_path / "gbm.pkl").write_bytes(b"g")
     st = tmp_path / "st.csv"
     st.write_text("station\nAAA\n")
     rec = live.freeze_record(tmp_path, st)
     assert rec["files_sha256"]["squallnet.pt"] == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    assert "calibrators.pkl" in rec["files_sha256"] and len(rec["stations_csv_sha256"]) == 64
+    assert {"calibrators.pkl", "gbm.pkl"} <= set(rec["files_sha256"]) and len(rec["stations_csv_sha256"]) == 64
+    assert rec["code_sha256"] == live.code_sha256()
     assert str(tmp_path) not in json.dumps(rec)                    # no absolute (personal) paths
 
 
