@@ -245,7 +245,8 @@ def ingredients_frame(raw: pd.DataFrame) -> pd.DataFrame:
         "rh_0_2km": rh_mean, "dthetae_0_2km": the2 - the_sfc, "wind_0_2km": wind_mean, "tw2_c": tw2,
         "t850_c": t[850],
         "wdir_0_2km": (np.degrees(np.arctan2(-um, -vm)) + 360) % 360,
-        "hrrr_vis_mi": _col(raw, "VIS:surface") / 1609.344,
+        # HRRR VIS runs to ~65 km; capped at 10 mi like observed visibility
+        "hrrr_vis_mi": np.minimum(_col(raw, "VIS:surface") / 1609.344, 10.0),
         "hrrr_gust_ms": _col(raw, "GUST:surface"),
         "hrrr_refc_dbz": _col(raw, "REFC:entire atmosphere"),
         "hrrr_csnow": _col(raw, "CSNOW:surface"),

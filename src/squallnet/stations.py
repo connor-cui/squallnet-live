@@ -46,6 +46,42 @@ def select_v1(state_tables: list[pd.DataFrame], onemin: pd.DataFrame,
     return m.sort_values(["state", "station"]).reset_index(drop=True)
 
 
+PROBE_DAYS = ("2021-01-15", "2026-01-15")   # start and end of the study period
+
+
+def probe_onemin(client: PoliteClient, stations: list[str], days=PROBE_DAYS) -> pd.DataFrame:
+    """Share of minutes with a visibility value on each probe day, per station.
+    The ASOS1MIN archive dates describe the METAR record, not the 1-minute
+    data, so this checks that 1-minute data really exist (one small request
+    per station-day)."""
+    from .download import ONEMIN_URL
+    rows = []
+    for s in stations:
+        r = {"station": s}
+        for d in days:
+            t0 = pd.Timestamp(d)
+            text = client.get(ONEMIN_URL, {"station": s, "vars": "vis1_coeff", "sample": "1min",
+                                           "sts": f"{t0:%Y-%m-%d}T00:00Z",
+                                           "ets": f"{t0 + pd.Timedelta(days=1):%Y-%m-%d}T00:00Z",
+                                           "tz": "UTC", "what": "download", "delim": "comma"}).text
+            lines = text.strip().splitlines()[1:]
+            ok = sum(1 for l in lines if l.rsplit(",", 1)[-1] not in ("M", ""))
+            r[f"frac_{t0:%Y%m%d}"] = ok / 1440
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def apply_probe(table: pd.DataFrame, probe: pd.DataFrame, min_frac: float = 0.5) -> pd.DataFrame:
+    """covers_study = the archive dates allow it AND the probe found >= min_frac
+    of minutes on AT LEAST ONE probe day. (One day is too short to judge an
+    outage: BUF and CLE had no data on 2021-01-15 but full months around it.
+    Real coverage per station-winter is measured from the downloads.)"""
+    t = table.drop(columns=[c for c in table.columns if c.startswith("frac_")]).merge(probe, on="station", how="left")
+    fr = [c for c in t.columns if c.startswith("frac_")]
+    t["covers_study"] = t["covers_study"].astype(bool) & (t[fr].fillna(0) >= min_frac).any(axis=1)
+    return t
+
+
 def fetch_v1(client: PoliteClient | None = None, states=config.V1_STATES) -> pd.DataFrame:
     """Network fetch (Connor runs this; after G0)."""
     client = client or PoliteClient()

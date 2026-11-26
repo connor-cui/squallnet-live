@@ -278,3 +278,15 @@ def test_catalog_end_to_end(tmp_path, monkeypatch):
 def test_catalog_refuses_holdout(tmp_path):
     with pytest.raises(config.HoldoutAccessError):
         catalog.build_catalog(["TST"], [2024, 2025], raw_dir=tmp_path)
+
+
+def test_apply_probe_keeps_stations_with_data_on_any_probe_day():
+    t = pd.DataFrame({"station": ["A", "B", "C", "D"], "covers_study": [True, True, False, True]})
+    probe = pd.DataFrame({"station": ["A", "B", "C", "D"], "frac_20210115": [0.99, 0.0, 1.0, 0.0],
+                          "frac_20260115": [0.97, 0.95, 1.0, 0.1]})
+    out = stations.apply_probe(t, probe)
+    assert out.set_index("station")["covers_study"].to_dict() == {"A": True, "B": True, "C": False, "D": False}
+
+
+def test_agreement_on_empty_pairs_reports_none():
+    assert "note" in visibility.agreement(pd.DataFrame(), CAL)

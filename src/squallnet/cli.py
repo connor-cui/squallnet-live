@@ -58,37 +58,71 @@ def cmd_stations(a):
           f"{int(t['covers_study'].sum())} cover 2020-21..2025-26 -> {out}")
 
 
+def cmd_probe(a):
+    from .netclient import PoliteClient
+    from .stations import apply_probe, probe_onemin
+    path = config.PROCESSED / "stations_v1.csv"
+    t = pd.read_csv(path)
+    probe = probe_onemin(PoliteClient(), t["station"].tolist())
+    probe.to_csv(config.PROCESSED / "onemin_probe.csv", index=False)
+    t2 = apply_probe(t, probe)
+    t2.to_csv(path, index=False)
+    print(f"{int(t2['covers_study'].sum())} of {len(t2)} stations have 1-minute data on every probe day -> {path}")
+
+
 def cmd_download(a):
     from .download import download_onemin
     n = download_onemin(_stations(a), a.winters)
     print(f"downloaded {n} new station-months")
 
 
-def cmd_vis_calibrate(a):
+def _vis_pairs(client, spec: str):
+    """'STN:YYYY-MM' -> METAR/1-minute pairs (downloads the month if needed).
+    Only training-winter months may be used."""
     import gzip
     from . import visibility
-    from .asos1min import parse_csv
-    from .download import METAR_URL, metar_params, parse_metar_csv
-    from .netclient import PoliteClient
-    ms = datetime.strptime(a.month, "%Y-%m").replace(tzinfo=timezone.utc)
+    from .asos1min import cache_path, parse_csv
+    from .download import METAR_URL, download_station_month, metar_params, parse_metar_csv
+    st, month = spec.split(":")
+    ms = datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc)
     w = config.winter_of(ms)
     config.assert_not_holdout([w])
     if w not in config.SPLITS["train"]:
-        raise SystemExit(f"{a.month} is in winter {w}; calibrate on a training winter "
-                         f"{config.SPLITS['train']} only")
-    f = config.RAW_1MIN / a.station / f"{a.station}_{ms:%Y%m}.csv.gz"
-    dummy = visibility.VisCalibration(1, 1, 1, 1)  # only the raw coefficient is used here
-    with gzip.open(f, "rt") as fh:
-        om = parse_csv(fh, cal=dummy)
+        raise SystemExit(f"{spec} is in winter {w}; calibrate on training winters {config.SPLITS['train']} only")
+    download_station_month(client, st, ms, config.RAW_1MIN)
+    with gzip.open(cache_path(config.RAW_1MIN, st, ms), "rt") as fh:
+        om = parse_csv(fh, cal=visibility.VisCalibration(1, 1, 1, 1))  # only the raw coefficient is used
     om = om.rename(columns={"vis_coeff": "coeff", "vis_nd": "nd"})[["coeff", "nd"]]
-    ets = (ms + pd.offsets.MonthBegin(1)).to_pydatetime()
-    text = PoliteClient().get(METAR_URL, metar_params(a.station, ms, ets)).text
-    pairs = visibility.pair_with_metar(om, parse_metar_csv(text))
-    cal = visibility.fit_calibration(pairs, source=f"{a.station} {a.month}")
-    cal.save(config.PROCESSED / "vis_calibration.json")
-    print(json.dumps({"calibration": cal.__dict__, "agreement": visibility.agreement(pairs, cal)},
-                     indent=2, default=str))
+    ets = (pd.Timestamp(ms) + pd.offsets.MonthBegin(1)).to_pydatetime()
+    import io
+    raw = pd.read_csv(io.StringIO(client.get(METAR_URL, metar_params(st, ms, ets, data=("vsby", "metar"))).text),
+                      dtype=str, keep_default_na=False)
+    # Only fully automated reports (keyword AUTO): at staffed airports the METAR
+    # visibility is a human observer's prevailing visibility, not this sensor's
+    # (found 2026-11-25: DTW/ROC/BUF have 0% AUTO and match the sensor poorly;
+    # ERI's AUTO reports match 100% within one reporting step).
+    raw = raw[raw["metar"].str.contains(r"\bAUTO\b")]
+    metar = parse_metar_csv(raw[["station", "valid", "vsby"]].to_csv(index=False)) if len(raw) else \
+        pd.DataFrame(columns=["vis_mi"], index=pd.DatetimeIndex([], tz="UTC"))
+    pairs = visibility.pair_with_metar(om, metar)
+    return pairs.assign(source=spec)
 
+
+def cmd_vis_calibrate(a):
+    from . import visibility
+    from .netclient import PoliteClient
+    c = PoliteClient()
+    parts = [_vis_pairs(c, s) for s in a.fit]
+    for s, p in zip(a.fit, parts):
+        print(f"{s}: {len(p)} AUTO METAR pairs")
+    fit = pd.concat([p for p in parts if len(p)], ignore_index=True)
+    cal = visibility.fit_calibration(fit, source=" ".join(a.fit))
+    report = {"calibration": cal.__dict__, "fit_agreement": visibility.agreement(fit, cal),
+              "validation": {s: visibility.agreement(_vis_pairs(c, s), cal) for s in (a.validate or [])},
+              "note": "fitted and checked on AUTO METARs only (sensor-only reports)"}
+    cal.save(config.PROCESSED / "vis_calibration.json")
+    (config.PROCESSED / "vis_calibration_report.json").write_text(json.dumps(report, indent=2, default=str))
+    print(json.dumps(report, indent=2, default=str))
 
 def cmd_sectors(a):
     from .lakes import load_lake_polygons, sector_table
@@ -385,10 +419,13 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     hold = dict(action="store_true", help="work on the held-out 2025-26 winter (files in data/holdout_2025_26/)")
     sub.add_parser("stations").set_defaults(f=cmd_stations)
+    sub.add_parser("probe-onemin").set_defaults(f=cmd_probe)
     p = sub.add_parser("download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_download)
-    p = sub.add_parser("vis-calibrate"); p.add_argument("--station", required=True)
-    p.add_argument("--month", required=True, help="YYYY-MM, already downloaded"); p.set_defaults(f=cmd_vis_calibrate)
+    p = sub.add_parser("vis-calibrate")
+    p.add_argument("--fit", nargs="+", required=True, help="station-months to fit on, e.g. ERI:2022-01 BUF:2021-02")
+    p.add_argument("--validate", nargs="*", help="other station-months, checked but not fitted")
+    p.set_defaults(f=cmd_vis_calibrate)
     p = sub.add_parser("sectors"); p.add_argument("--lakes", required=True, help="lake polygons GeoJSON")
     p.add_argument("--fetch-km", type=float, default=50.0); p.set_defaults(f=cmd_sectors)
     p = sub.add_parser("catalog"); p.add_argument("--winters", type=int, nargs="+", default=config.HANDCHECK_WINTERS)

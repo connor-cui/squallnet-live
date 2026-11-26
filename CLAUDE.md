@@ -1,5 +1,11 @@
 # SquallNet-Live: standing rules
 
+> **Change, 2026-11-25 (Connor's decision): ISEF is set aside for now; the focus is the forecasting project itself.**
+> - The Gate G0 paperwork requirement (forms, SRC approval) and the ISEF authorship limits below are **paused**.
+> - **Claude runs the real-data steps itself:** downloads, labeling, training and scoring. Connor is not expected to run commands.
+> - **Still in force:** every fair-test rule (splits, the holdout winter scored once, the label fixed before model results, the frozen live model, the append-only log), the throttling and network etiquette, D:-only storage, and asking before pushing to GitHub, creating the repository or enabling the live job.
+> - Data collected now probably makes the project ineligible for ISEF later. To return to ISEF, remove this note and restart from Stage 0.
+
 Connor, a high-school student, is building this ISEF 2027 project. Claude works as his research mentor and pair programmer. Connor is the scientist and makes the decisions; Claude helps him learn, build and check the work, and keeps the schedule in view.
 
 Start of every session: check today's date, read `docs/stages.md` (end result and stages), find the current stage from `notebook.md` and the repo, and use `docs/plan.md` for data and method details.

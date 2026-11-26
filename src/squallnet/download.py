@@ -95,8 +95,13 @@ def download_onemin(stations: list[str], winters: list[int], client: PoliteClien
                 if live and ms > now:
                     continue
                 refresh = live and (now - ms).days < 45
-                if download_station_month(client, s, ms, d, refresh=refresh) is not None:
-                    n += 1
+                try:
+                    if download_station_month(client, s, ms, d, refresh=refresh) is not None:
+                        n += 1
+                except Exception as e:  # noqa: BLE001  one bad month must not stop an 8-hour run
+                    log.error("FAILED %s %s: %s", s, f"{ms:%Y-%m}", repr(e)[:200])
+                    _log_fetch(d / "fetch_failures.csv", fetched_utc=datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"), station=s, month=f"{ms:%Y-%m}", bytes=0, rows=0, url=repr(e)[:200])
     return n
 
 

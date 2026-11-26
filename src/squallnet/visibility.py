@@ -125,6 +125,8 @@ def fit_calibration(pairs: pd.DataFrame, source: str = "") -> VisCalibration:
 def agreement(pairs: pd.DataFrame, cal: VisCalibration) -> dict:
     """Share of METARs whose reported value matches the converted 1-min data."""
     out = {}
+    if pairs is None or len(pairs) == 0 or "nd" not in pairs:
+        return {"note": "no pairs (no AUTO METARs or no 1-minute data)"}
     for nd in ("D", "N"):
         sub = pairs[pairs["nd"] == nd]
         if not len(sub):

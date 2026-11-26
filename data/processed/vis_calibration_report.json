@@ -1,0 +1,68 @@
+{
+  "calibration": {
+    "a_day": 1.9847241643650861,
+    "b_day": 0.98,
+    "a_night": 2.9704664310385636,
+    "b_night": 0.84,
+    "n_day": 1307,
+    "n_night": 2261,
+    "source": "ERI:2022-01 IPT:2022-03 BFD:2021-12 APN:2022-02 ART:2021-02"
+  },
+  "fit_agreement": {
+    "D": {
+      "n": 1307,
+      "exact": 0.8301453710788065,
+      "within_one_step": 0.9984697781178271
+    },
+    "N": {
+      "n": 2261,
+      "exact": 0.8606811145510835,
+      "within_one_step": 1.0
+    }
+  },
+  "validation": {
+    "ELM:2022-01": {
+      "D": {
+        "n": 17,
+        "exact": 0.8235294117647058,
+        "within_one_step": 1.0
+      },
+      "N": {
+        "n": 242,
+        "exact": 0.8801652892561983,
+        "within_one_step": 1.0
+      }
+    },
+    "FKL:2021-02": {
+      "note": "no pairs (no AUTO METARs or no 1-minute data)"
+    },
+    "HTL:2021-12": {
+      "D": {
+        "n": 471,
+        "exact": 0.8004246284501062,
+        "within_one_step": 0.9957537154989384
+      },
+      "N": {
+        "n": 701,
+        "exact": 0.8131241084165478,
+        "within_one_step": 0.9985734664764622
+      }
+    },
+    "CAR:2022-02": {
+      "D": {
+        "n": 529,
+        "exact": 0.8298676748582231,
+        "within_one_step": 0.998109640831758
+      },
+      "N": {
+        "n": 607,
+        "exact": 0.8270181219110379,
+        "within_one_step": 0.9983525535420099
+      }
+    },
+    "JHW:2021-01": {
+      "note": "no pairs (no AUTO METARs or no 1-minute data)"
+    }
+  },
+  "note": "fitted and checked on AUTO METARs only (sensor-only reports)"
+}
