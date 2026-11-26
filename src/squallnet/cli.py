@@ -258,6 +258,16 @@ def cmd_hrrr_tasks(a):
     print(f"{len(t)} HRRR files (cycle x forecast hour) to extract on Colab -> {out}")
 
 
+def cmd_hrrr_extract(a):
+    from .hrrr_runner import run_tasks
+    tasks = pd.read_csv(_base(a) / a.tasks, parse_dates=["cycle"])
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    st = st[st["covers_study"]]
+    out = _hrrr_dir(a)
+    r = run_tasks(tasks, st, out, workers=a.workers, time_budget_min=a.minutes)
+    print(json.dumps(r))
+
+
 def cmd_metar(a):
     from .download import download_metar_winter
     from .netclient import PoliteClient
@@ -448,6 +458,10 @@ def main(argv=None):
     p.add_argument("--n-nonevent", type=int, default=40); p.add_argument("--seed", type=int, required=True)
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_sample_days)
     p = sub.add_parser("hrrr-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_tasks)
+    p = sub.add_parser("hrrr-extract", help="run HRRR tasks on this machine (resumable)")
+    p.add_argument("--tasks", default="hrrr_tasks.csv", help="task file name in data/processed (or holdout folder)")
+    p.add_argument("--workers", type=int, default=6); p.add_argument("--minutes", type=float)
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_extract)
     p = sub.add_parser("metar-download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_metar)
     p = sub.add_parser("build-features"); p.add_argument("--winter", type=int)

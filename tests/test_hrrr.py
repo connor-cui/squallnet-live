@@ -176,3 +176,30 @@ def test_point_ingredients_from_extracted_row():
     assert ing["t850_c"] == pytest.approx(261 - 273.15)
     assert ing["wdir_0_2km"] == pytest.approx(90.0)  # u<0: wind from the east
     assert ing["rh_0_2km"] > 85 and ing["ssp"] > 0
+
+
+def test_runner_writes_resumes_and_logs_failures(tmp_path):
+    from squallnet.hrrr_runner import run_tasks
+    body, offs = synthetic_grib(2)
+    idx = f"1:{offs[0]}:d=x:TMP:850 mb:f:\n2:{offs[1]}:d=x:VIS:surface:f:\n"
+
+    class C:
+        def get(self, url, params=None, headers=None):
+            if "f03" in url:
+                raise RuntimeError("404")
+            if url.endswith(".idx"):
+                return Resp(text=idx)
+            s, e = headers["Range"][6:].split("-")
+            return Resp(content=body[int(s):(int(e) + 1 if e else None)])
+
+    cyc = pd.Timestamp("2022-01-15 13:00", tz="UTC")
+    tasks = pd.DataFrame({"cycle": [cyc] * 3, "fh": [1, 2, 3],
+                          "url": [f"https://x/hrrr.t13z.wrfsfcf0{k}.grib2" for k in (1, 2, 3)],
+                          "out": [f"hrrr_w2021_2022011513_f0{k}.parquet" for k in (1, 2, 3)]})
+    st = pd.DataFrame({"station": ["P1"], "lat": [40.0], "lon": [-100.0]})
+    r = run_tasks(tasks, st, tmp_path, workers=2, client_factory=C)
+    assert r["done"] == 2 and r["failed"] == 1 and r["left"] == 1
+    df = pd.read_parquet(tmp_path / "hrrr_w2021_2022011513_f01.parquet")
+    assert {"station", "cycle", "fh", "valid", "grid_lat", "grid_lon", "TMP:850 mb"} <= set(df.columns)
+    r2 = run_tasks(tasks.iloc[:2], st, tmp_path, workers=2, client_factory=C)
+    assert r2["done"] == 0 and r2["left"] == 0                       # resumes: nothing redone
