@@ -1,4 +1,4 @@
-﻿# Exact pinned versions (pip freeze, 2026-11-25, Python 3.12.10).
+# Exact pinned versions (pip freeze, 2026-11-25, Python 3.12.10).
 --extra-index-url https://download.pytorch.org/whl/cpu
 asttokens==3.0.2
 attrs==26.1.0
@@ -70,3 +70,5 @@ tzdata==2026.6
 urllib3==2.8.0
 wcwidth==0.9.5
 xarray==2026.9.0
+# Linux only (GitHub Actions): eccodes pulls in this C-library wheel; pinned for reproducibility.
+eccodeslib==2.50.0.34; platform_system != "Windows"

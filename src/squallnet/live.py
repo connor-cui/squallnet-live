@@ -157,9 +157,14 @@ def verify_frozen(model_dir: Path, stations_csv: Path) -> str:
 # ---------- inputs ------------------------------------------------------------
 def fetch_metars(client, stations: list[str], issue: datetime) -> dict:
     """Latest METARs, keeping only reports observed AND received by `issue`."""
-    ids = ",".join("K" + s if len(s) == 3 else s for s in stations)
-    r = client.get(METAR_API, {"ids": ids, "format": "json", "hours": METAR_HOURS})
-    items = r.json() if r.status_code != 204 and r.text.strip() else []
+    # The API returns at most 400 reports per call (docs, 2026-11-25): ~40
+    # stations x 6 h x ~1.3 reports/h stays under that.
+    ids = ["K" + s if len(s) == 3 else s for s in stations]
+    items = []
+    for k in range(0, len(ids), 40):
+        r = client.get(METAR_API, {"ids": ",".join(ids[k:k + 40]), "format": "json", "hours": METAR_HOURS})
+        if r.status_code != 204 and r.text.strip():
+            items.extend(r.json())
     df = from_aviationweather_json(items)
     if df.empty:
         return {}
@@ -207,17 +212,30 @@ def archive_alerts(client, out_dir: Path, issue: datetime) -> int:
 
 
 def archive_lamp(client, out_dir: Path, issue: datetime, stations: list[str]) -> int:
-    """Latest LAV run for every station (the mos.json API takes up to 6 at a time)."""
-    rows = []
+    """Hourly LAMP for the v1 stations: the newest NOMADS bulletin out at the
+    issue time (lmp.tHH30z.lavtxt.ascii, ~4 MB). If NOMADS fails, fall back to
+    IEM mos.json (latest LAV run, which IEM keeps only at 00/06/12/18Z). Each
+    row records its source so the write-up can say which runs were used."""
+    from .lamp import lavtxt_url, newest_lamp_run, parse_lavtxt
     icao = ["K" + s for s in stations]
-    for k in range(0, len(icao), 6):
-        r = client.get(LAMP_API, {"station": icao[k:k + 6], "model": "LAV"})
-        rows.extend(r.json().get("data", []))
     p = Path(out_dir) / "lamp" / f"lav_{issue:%Y%m%dT%H%M}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(rows))
+    run = newest_lamp_run(pd.Timestamp(issue))
+    try:
+        r = client.get(lavtxt_url(run))
+        df = parse_lavtxt(r.text, set(icao))
+        if df.empty:
+            raise RuntimeError("no v1 stations in the NOMADS bulletin")
+        df["source"] = "nomads_hourly"
+        rows = df.to_dict("records")
+    except Exception as e:  # noqa: BLE001
+        rows = []
+        for k in range(0, len(icao), 6):
+            rr = client.get(LAMP_API, {"station": icao[k:k + 6], "model": "LAV"})
+            rows.extend(dict(x, source="iem_6hourly", nomads_error=repr(e)[:120])
+                        for x in rr.json().get("data", []))
+    p.write_text(json.dumps(rows, default=str))
     return len(rows)
-
 
 # ---------- the run -------------------------------------------------------------
 def run_once(now: datetime, stations: pd.DataFrame, model_dir: Path, client=None,
@@ -262,7 +280,8 @@ def _run(issue, stations, model_dir, client, log_dir, archive_dir, grid_cache, s
     status["hrrr_files"] = posted
     nbrs = features.neighbors_table(stations)
     by = features.group_points(pts)
-    rows = pd.DataFrame([features.build_row(s, pd.Timestamp(issue), obs_by, by, nbrs) for s in todo])
+    of = features.obs_features_at(pd.Timestamp(issue), obs_by)
+    rows = pd.DataFrame([features.build_row(s, pd.Timestamp(issue), obs_by, by, nbrs, obs_feats=of) for s in todo])
     p = cals["model"].transform(m.predict(rows))
     pg = cals["gbm"].transform(g.predict(rows))
     written = clock()

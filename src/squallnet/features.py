@@ -103,7 +103,8 @@ def neighbors_table(stations: pd.DataFrame, max_km: float = 250.0) -> dict[str, 
 
 
 def upstream_features(target: str, wind_from_deg: float, obs_by_station: dict,
-                      nbrs: dict, issue: pd.Timestamp, half_width_deg: float = 45.0) -> dict:
+                      nbrs: dict, issue: pd.Timestamp, half_width_deg: float = 45.0,
+                      obs_feats: dict | None = None) -> dict:
     """Stations within 250 km lying upwind (bearing within +/-45 deg of the
     0-2 km wind-from direction): what is already happening there."""
     f = {"up_vis_min_60": np.nan, "up_n_snow_lowvis_60": 0.0, "up_dtemp_min_60": np.nan, "up_n": 0.0}
@@ -113,7 +114,10 @@ def upstream_features(target: str, wind_from_deg: float, obs_by_station: dict,
     for n in nbrs.get(target, []):
         if _angle_diff(n.bearing_deg, wind_from_deg) > half_width_deg or n.station not in obs_by_station:
             continue
-        sf = station_obs_features(obs_by_station[n.station], issue)
+        # obs_feats: station features already computed for this issue time
+        # (same values, computed once instead of once per neighbor)
+        sf = obs_feats[n.station] if obs_feats is not None and n.station in obs_feats \
+            else station_obs_features(obs_by_station[n.station], issue)
         if np.isnan(sf["vis_last"]) and np.isnan(sf["vis_min_60"]):
             continue
         f["up_n"] += 1
@@ -163,14 +167,24 @@ def group_points(hrrr_points: pd.DataFrame) -> dict:
     return {s: g for s, g in hrrr_points.groupby("station")}
 
 
+def obs_features_at(issue: pd.Timestamp, obs_by_station: dict) -> dict:
+    """Station features of every station at one issue time (reused for the
+    upstream group, which otherwise recomputes them for every neighbor)."""
+    return {s: station_obs_features(o, issue) for s, o in obs_by_station.items()}
+
+
 def build_row(station: str, issue: pd.Timestamp, obs_by_station: dict, points_by_station,
-              nbrs: dict) -> dict:
+              nbrs: dict, obs_feats: dict | None = None) -> dict:
     if isinstance(points_by_station, pd.DataFrame):
         points_by_station = group_points(points_by_station)
     hf = hrrr_window_features(points_by_station.get(station), issue)
-    of = station_obs_features(obs_by_station[station], issue) if station in obs_by_station \
-        else dict.fromkeys(STATION_TRIGGER, np.nan)
-    uf = upstream_features(station, hf.pop("wdir_0_2km"), obs_by_station, nbrs, issue)
+    if obs_feats is not None and station in obs_feats:
+        of = obs_feats[station]
+    elif station in obs_by_station:
+        of = station_obs_features(obs_by_station[station], issue)
+    else:
+        of = dict.fromkeys(STATION_TRIGGER, np.nan)
+    uf = upstream_features(station, hf.pop("wdir_0_2km"), obs_by_station, nbrs, issue, obs_feats=obs_feats)
     row = {"station": station, "issue": issue, **hf, **of, **uf}
     row["persist_vis_min_60"] = of["vis_min_60"]
     return row

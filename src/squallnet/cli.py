@@ -317,6 +317,17 @@ def cmd_freeze(a):
 
 
 # ---------- Stage 4 ----------------------------------------------------------
+def cmd_lake_temps(a):
+    from .glsea import lake_temps_from_files
+    labels = {Path(p).name.split("_")[-1] for p in a.files}
+    if len({("3" in l) for l in labels}) > 1 and not a.allow_mixed:
+        raise SystemExit("these files mix GLSEA and GLSEA3 products; use one product for every winter "
+                         "(or pass --allow-mixed and say so in notebook.md)")
+    df = lake_temps_from_files(a.files, a.product)
+    df.to_csv(a.out, index=False)
+    print(f"{df['date'].nunique()} days x {df['lake'].nunique()} lakes ({df['date'].min()} .. {df['date'].max()}) -> {a.out}")
+
+
 def cmd_live_score(a):
     from .season import weekly_score
     cat = pd.read_parquet(Path(a.catalog))
@@ -423,6 +434,9 @@ def main(argv=None):
     p.add_argument("--coverage", required=True, help="live-winter onemin_coverage_live.parquet")
     p.add_argument("--g2-report", required=True); p.add_argument("--lamp-dir")
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_live_score)
+    p = sub.add_parser("lake-temps"); p.add_argument("--files", nargs="+", required=True, help="GLSEA .dat files")
+    p.add_argument("--out", required=True); p.add_argument("--product", help="e.g. GLSEA3 (ERDDAP glsea_avgtemps_3)")
+    p.add_argument("--allow-mixed", action="store_true"); p.set_defaults(f=cmd_lake_temps)
     p = sub.add_parser("holdout-score"); p.add_argument("--model-dir", required=True)
     p.add_argument("--g2-report", required=True)
     p.add_argument("--warnings", help="IEM sbw_interval GeoJSON for 2025-26 (NWS comparison in the same run)")

@@ -26,17 +26,26 @@ HANDCHECK_COLUMNS = ["queue_order", "station", "onset", "event_class", "label_ve
                      "verdict", "note", "checked_at_utc"]
 VERDICTS = {"y": "squall", "n": "not_squall", "u": "unsure"}
 
-# UNVERIFIED: IEM archived NEXRAD composite image (5-min). Check that this URL
-# pattern loads for a known case (2022-03-28 ~1800 UTC) before the checks.
+# IEM archived NEXRAD N0Q composite, every 5 min since 13 Nov 2010 (checked
+# 2026-11-25 against IEM docs and radmap.php source). RadMap draws radar,
+# counties and warning polygons in a box around the station; `ts` is UTC and
+# rounded down to 5 minutes; a missing radar file gives a map without radar.
 RADAR_IMG = ("https://mesonet.agron.iastate.edu/archive/data/{y:%Y/%m/%d}/GIS/"
              "uscomp/n0q_{t:%Y%m%d%H%M}.png")
+RADMAP = ("https://mesonet.agron.iastate.edu/GIS/radmap.php?layers[]=nexrad&layers[]=uscounties"
+          "&layers[]=sbw&bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&ts={t:%Y%m%d%H%M}&width=640&height=480")
 
 
-def radar_links(onset: pd.Timestamp, offsets_min=(-30, -15, 0, 15, 30)) -> list[str]:
+def radar_links(onset: pd.Timestamp, offsets_min=(-30, -15, 0, 15, 30), lat: float | None = None,
+                lon: float | None = None, half_deg: float = 1.5) -> list[str]:
     out = []
     for off in offsets_min:
         t = (onset + pd.Timedelta(minutes=off)).floor("5min")
-        out.append(RADAR_IMG.format(y=t, t=t))
+        if lat is not None and lon is not None:
+            out.append(RADMAP.format(x0=lon - half_deg, y0=lat - half_deg, x1=lon + half_deg,
+                                     y1=lat + half_deg, t=t))
+        else:
+            out.append(RADAR_IMG.format(y=t, t=t))
     return out
 
 
@@ -93,6 +102,11 @@ def precision_first(handcheck: pd.DataFrame, queue: pd.DataFrame, version: str, 
 def run_interactive(catalog_path: Path, queue_path: Path, out_path: Path, n: int, seed: int,
                     ask=input, show=print) -> None:
     catalog = pd.read_parquet(catalog_path)
+    st_p = config.PROCESSED / "stations_v1.csv"
+    coords = {}
+    if st_p.exists():
+        st = pd.read_csv(st_p)
+        coords = dict(zip(st["station"], zip(st["lat"], st["lon"])))
     versions = catalog["label_version"].unique()
     if len(versions) != 1:
         raise ValueError(f"catalog mixes label versions {list(versions)}; rebuild it")
@@ -115,7 +129,8 @@ def run_interactive(catalog_path: Path, queue_path: Path, out_path: Path, n: int
                       (pd.to_datetime(catalog["onset"], utc=True) == onset)].iloc[0]
         show(f"\n[{ev.queue_order}] {ev.station}  onset {onset:%Y-%m-%d %H:%M} UTC  "
              f"min vis {row.min_vis_mi:.2f} mi  signals {row.n_signals}")
-        for u in radar_links(onset):
+        ll = coords.get(ev.station, (None, None))
+        for u in radar_links(onset, lat=ll[0], lon=ll[1]):
             show("   " + u)
         while True:
             a = ask("verdict [y/n/u/q]: ").strip().lower()

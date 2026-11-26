@@ -6,7 +6,7 @@
   what=download (checked in IEM source 2026-11-25).
 METAR history (for the visibility calibration only):
   https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py
-  params UNVERIFIED: check once against IEM's help page before the first run.
+  params checked 2026-11-25 (asos.py?help and source); limit 1 request/s per IP.
 """
 from __future__ import annotations
 
@@ -101,7 +101,8 @@ def download_onemin(stations: list[str], winters: list[int], client: PoliteClien
 
 
 def metar_params(station: str, sts: datetime, ets: datetime, data=("vsby",)) -> dict:
-    # UNVERIFIED parameter names (IEM asos.py); confirm on its help page.
+    # Checked 2026-11-25 against asos.py?help and its source: report_type 3 = routine,
+    # 4 = SPECI (1 = 5-minute HFMETAR, excluded); 1 request/s per IP limit.
     return {"station": station, "data": list(data), "tz": "Etc/UTC", "format": "onlycomma",
             "latlon": "no", "missing": "M", "trace": "T", "direct": "no",
             "report_type": [3, 4],

@@ -70,6 +70,8 @@ Order matters: `download` → `vis-calibrate` → `sectors` → `catalog`. For `
 & $py -m squallnet.cli g2-report --model-dir models/v1_<time> --attempt 1
 ```
 
+Make `<lake_temps.csv>` from GLERL GLSEA daily lake-average files with `lake-temps --files <.dat files> --out data/processed/lake_temps.csv --product GLSEA3`. Use one product version for every winter.
+
 `<lake_temps.csv>` has columns `date, lake, temp_c` (daily lake-mean surface temperature, e.g. from NOAA GLERL GLSEA; access UNVERIFIED). Write its source in `notebook.md`.
 
 Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previous hour (75-minute availability margin, from the audit's measured posting times). The 2020–21 day sample starts on 2020-12-03, the first full day of HRRR v4; the catalog itself still covers November 2020.
@@ -122,9 +124,19 @@ Retrospective analyses: `ablations --model-dir models/frozen` (each learned part
 
 Decisions still open before the season:
 - `LIVE_LAMP_CATEGORY` in `season.py` (LAMP "yes" = visibility category ≤ 2).
-- Hourly LAMP: the live run archives LAMP from IEM, which may keep only the 00/06/12/18Z runs. A fair hourly LAMP baseline needs the hourly NOMADS files (format UNVERIFIED, not built yet). Otherwise report LAMP as 6-hourly and say so.
+- Hourly LAMP: the live run archives the hourly NOMADS bulletin (newest HH:30 run that is out by HH:20). If NOMADS fails it falls back to IEM's 6-hourly runs, and each row records its `source`. Check the first real archive file once (the parser follows MDL's LAMP card v2.7.0), and check how soon after HH:30 the bulletin actually posts (assumed 30 min, UNVERIFIED).
+- GitHub may switch the schedule off after 60 days without activity on main. `keepalive.yml` re-enables it weekly, but commit each weekly score and notebook entry to main too.
 - The live code is frozen with the model (its hash is in `freeze_record.json`). A mid-season bug fix therefore means a new, separately scored version, not a silent change.
 
 Before going public, decide whether `CLAUDE.md`, `notebook.md` and `ai_log.md` (your name, school details) belong in a public repository. Every weekly snapshot (a GitHub release or Zenodo) gives the log an outside timestamp.
+
+## Checks before real data
+
+- `& $py -m pytest tests -q` runs the unit tests (about 1 minute).
+- `$env:REHEARSAL = "1"; & $py -m pytest tests/test_rehearsal.py -q` runs the dress rehearsal (about 8 minutes). It goes through every command above in order, on a complete made-up project in a temp folder.
+- Expected run times on this laptop, from synthetic benchmarks:
+  - labeling: about 1.5 s per station-winter;
+  - feature building: about 19 minutes per winter for 80 stations and 90 sampled days;
+  - HRRR ingredients: about 1 minute per winter.
 
 `requirements.in` lists the top-level packages; `requirements.txt` is the exact `pip freeze`. `tests/test_env.py` checks the environment.

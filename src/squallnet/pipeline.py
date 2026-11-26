@@ -168,8 +168,9 @@ def build_features(winter: int, days: pd.DataFrame, catalog: pd.DataFrame, stati
     rows = []
     for d in days.itertuples(index=False):
         for issue in features.issue_times(pd.Timestamp(d.day)):
+            of = features.obs_features_at(issue, obs_by_station)
             for s in stations["station"]:
-                r = features.build_row(s, issue, obs_by_station, pts, nbrs)
+                r = features.build_row(s, issue, obs_by_station, pts, nbrs, obs_feats=of)
                 r.update(weight=d.weight, event_day=d.event_day, winter=winter)
                 rows.append(r)
     df = dataset.targets(pd.DataFrame(rows), catalog, coverage=coverage)

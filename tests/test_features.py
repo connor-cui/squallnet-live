@@ -265,3 +265,16 @@ def test_station_outage_rows_are_not_negatives():
     cov = pd.DataFrame({"station": "AAA", "hour": hours, "frac": frac})
     t = dataset.targets(iss, cat, coverage=cov)
     assert t["label_ok"].tolist() == [True, False]
+
+
+def test_cached_station_features_give_identical_rows():
+    obs_by = {s: metar_frame(s, seed=k) for k, s in enumerate(STATIONS.station)}
+    pts = hrrr_points(STATIONS.station, wdir=270.0)
+    nb = features.neighbors_table(STATIONS)
+    for issue in [T(i) for i in ISSUES]:
+        of = features.obs_features_at(issue, obs_by)
+        for s in STATIONS.station:
+            a = features.build_row(s, issue, obs_by, pts, nb)
+            b = features.build_row(s, issue, obs_by, pts, nb, obs_feats=of)
+            ok, key = same(a, b)
+            assert ok, (s, issue, key)

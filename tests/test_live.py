@@ -115,9 +115,9 @@ def test_late_run_ignores_reports_after_issue(bundle, tmp_path, monkeypatch):
     seen = {}
     orig = live.features.build_row
 
-    def spy(s, issue, obs_by, pts, nbrs):
+    def spy(s, issue, obs_by, pts, nbrs, **kw):
         seen[s] = obs_by.get(s)
-        return orig(s, issue, obs_by, pts, nbrs)
+        return orig(s, issue, obs_by, pts, nbrs, **kw)
     monkeypatch.setattr(live.features, "build_row", spy)
     logd = tmp_path / "log"
     r = run(bundle, datetime(2022, 1, 15, 14, 55, tzinfo=UTC), logd)

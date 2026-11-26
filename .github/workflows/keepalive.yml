@@ -1,0 +1,26 @@
+# AI-assisted (Claude), 2026-11-25, see ai_log.md
+# GitHub disables scheduled workflows in a public repository after 60 days
+# without "repository activity"; pushes to the live-data branch probably do NOT
+# count (docs don't say; checked 2026-11-25). The season is ~106 days, so:
+#   1. this weekly job re-enables live-forecast (UNVERIFIED that this resets
+#      the clock), and
+#   2. the reliable fix: commit each weekly score (results/tables/live_*.json)
+#      and notebook entry to main, which is real activity.
+name: keepalive
+
+on:
+  schedule:
+    - cron: "7 12 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-enable the live workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable live.yml --repo "${GITHUB_REPOSITORY}"

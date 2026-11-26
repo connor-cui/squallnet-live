@@ -21,7 +21,7 @@ import io
 import numpy as np
 import pandas as pd
 
-# UNVERIFIED: minutes after the nominal run time when LAV becomes available.
+# UNVERIFIED: minutes after the nominal run time when the bulletin becomes available.
 LAMP_LATENCY_MIN = 30
 
 
@@ -45,3 +45,59 @@ def lamp_score(lav: pd.DataFrame, station: str, issue: pd.Timestamp, horizon_min
     win = s[(s["runtime"] == run) & (s["ftime"] > issue - pd.Timedelta(minutes=55))
             & (s["ftime"] <= issue + pd.Timedelta(minutes=horizon_min))]
     return -float(win["vis_cat"].min()) if win["vis_cat"].notna().any() else np.nan
+
+
+# ---------- hourly LAMP from NOMADS (live season) ------------------------------
+# Checked 2026-11-25 (docs_check2): hourly station bulletins are
+#   https://nomads.ncep.noaa.gov/pub/data/nccf/com/lmp/prod/lmp.YYYYMMDD/lmp.tHH30z.lavtxt.ascii
+# (cycles at HH:30, ~2 days kept, so we archive them ourselves). Format (MDL LAMP
+# card v2.7.0): a header line "KDCA   WASHINGTON   GFS LAMP 1330 UTC   6/06/2023",
+# an "HR" row of projection hours, and a "VIS" row of categories in 3-character
+# columns after a 5-character label; 99/999 = missing. Valid time = run hour + HR.
+NOMADS_LMP = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/lmp/prod"
+VIS_CATEGORY_MI = {1: "<1/2", 2: "1/2 to <1", 3: "1 to <2", 4: "2 to <3", 5: "3-5", 6: "6", 7: ">6"}
+
+
+def lavtxt_url(run: pd.Timestamp) -> str:
+    return f"{NOMADS_LMP}/lmp.{run:%Y%m%d}/lmp.t{run:%H}30z.lavtxt.ascii"
+
+
+def newest_lamp_run(issue: pd.Timestamp, latency_min: int = LAMP_LATENCY_MIN) -> pd.Timestamp:
+    """Newest HH:30 run whose bulletin is out at `issue` (run + latency <= issue)."""
+    t = pd.Timestamp(issue) - pd.Timedelta(minutes=latency_min)
+    run = t.floor("h") + pd.Timedelta(minutes=30)
+    return run if run <= t else run - pd.Timedelta(hours=1)
+
+
+def _cols(line: str) -> list[str]:
+    body = line[5:]
+    return [body[i:i + 3].strip() for i in range(0, len(body), 3)]
+
+
+def parse_lavtxt(text: str, stations: set | None = None) -> pd.DataFrame:
+    """Station blocks -> rows (station, runtime, ftime, vis). `stations` are
+    4-letter ICAO ids to keep (None = all)."""
+    import re
+    head = re.compile(r"^\s*([A-Z0-9]{4})\s+.*GFS LAMP\s+(\d{4})\s+UTC\s+(\d{1,2})/(\d{1,2})/(\d{4})")
+    rows, cur, run, hrs = [], None, None, None
+    for line in text.splitlines():
+        m = head.match(line)
+        if m:
+            cur = m.group(1)
+            hhmm, mo, dy, yr = m.group(2), int(m.group(3)), int(m.group(4)), int(m.group(5))
+            run = pd.Timestamp(year=yr, month=mo, day=dy, hour=int(hhmm[:2]), minute=int(hhmm[2:]), tz="UTC")
+            hrs = None
+            continue
+        if cur is None or (stations is not None and cur not in stations):
+            continue
+        label = line[:5].strip()
+        if label == "HR":
+            hrs = [int(x) for x in _cols(line) if x.isdigit()]
+        elif label == "VIS" and hrs:
+            vals = _cols(line)
+            for h, v in zip(hrs, vals):
+                cat = int(v) if v.isdigit() and int(v) in VIS_CATEGORY_MI else None
+                rows.append({"station": cur, "runtime": run.strftime("%Y-%m-%d %H:%M"),
+                             "ftime": (run.floor("h") + pd.Timedelta(hours=h)).strftime("%Y-%m-%d %H:%M"),
+                             "vis": cat})
+    return pd.DataFrame(rows, columns=["station", "runtime", "ftime", "vis"])
