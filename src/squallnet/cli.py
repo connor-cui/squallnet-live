@@ -193,6 +193,37 @@ def cmd_handcheck(a):
 
 
 # ---------- Stage 2 ----------------------------------------------------------
+def cmd_handcheck_blind(a):
+    """Draw the G1 queue and the near-miss side samples ONCE, shuffle them into
+    one blind queue. Refuses to redraw for the same label version."""
+    from .handcheck import BLIND_COLUMNS, make_blind, make_queue, make_side_queue
+    cat = pd.read_parquet(config.PROCESSED / "catalog.parquet")
+    versions = cat["label_version"].unique()
+    if len(versions) != 1:
+        raise SystemExit(f"catalog mixes label versions {list(versions)}")
+    bp = config.PROCESSED / "handcheck_blind.csv"
+    if bp.exists() and set(pd.read_csv(bp)["label_version"]) == set(versions):
+        print(f"{bp} already drawn for this label version; reusing it"); return
+    g1 = make_queue(cat, a.n, a.seed)
+    side = make_side_queue(cat, a.side, a.seed + 1)
+    g1.to_csv(config.PROCESSED / "handcheck_queue.csv", index=False)
+    side.to_csv(config.PROCESSED / "handcheck_side_queue.csv", index=False)
+    b = make_blind(g1, side, a.seed + 2)
+    b.to_csv(bp, index=False)
+    print(f"blind queue: {len(b)} events ({len(g1)} G1, {len(side)} side) -> {bp}")
+
+
+def cmd_handcheck_panels(a):
+    from .netclient import PoliteClient
+    from .panels import build_panels
+    b = pd.read_csv(config.PROCESSED / "handcheck_blind.csv")
+    if a.first:
+        b = b.head(a.first)
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    paths = build_panels(b, st, config.RESULTS / "handcheck_panels", PoliteClient(pause_s=2.5))
+    print(f"{len(paths)} panels in {config.RESULTS / 'handcheck_panels'}")
+
+
 def cmd_lake_tasks(a):
     from .pipeline import lake_tasks
     _holdout_banner(a)
@@ -447,6 +478,12 @@ def main(argv=None):
     p.add_argument("--n", type=int, default=150, help="queue size, drawn once; G1 uses the first 50")
     p.add_argument("--seed", type=int, required=True, help="write the seed in notebook.md")
     p.set_defaults(f=cmd_handcheck)
+    p = sub.add_parser("handcheck-blind"); p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--n", type=int, default=150, help="G1 queue size (G1 uses the first 50)")
+    p.add_argument("--side", type=int, default=20, help="events per near-miss group")
+    p.set_defaults(f=cmd_handcheck_blind)
+    p = sub.add_parser("handcheck-panels"); p.add_argument("--first", type=int, help="only the first N blind ids")
+    p.set_defaults(f=cmd_handcheck_panels)
     # ---- Stage 2 ----
     p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_tasks)
     p = sub.add_parser("lake-final"); p.add_argument("--holdout", **hold)

@@ -6,6 +6,8 @@ Output columns (UTC minute index, complete grid, missing = NaN):
 """
 from __future__ import annotations
 
+import gzip
+import io
 import logging
 from pathlib import Path
 
@@ -41,9 +43,42 @@ def cache_path(raw_dir: Path, station: str, month_start) -> Path:
     return Path(raw_dir) / station / f"{station}_{month_start:%Y%m}.csv.gz"
 
 
+def _read_text(path_or_buf) -> str:
+    if isinstance(path_or_buf, (str, Path)):
+        p = Path(path_or_buf)
+        if p.suffix == ".gz":
+            with gzip.open(p, "rt", encoding="utf-8", errors="replace") as f:
+                return f.read()
+        return p.read_text(encoding="utf-8", errors="replace")
+    return path_or_buf.read()
+
+
+def _repair_ptype_commas(text: str) -> tuple[str, int]:
+    """IEM keeps the first 2 characters of the precip-type field, and once in a
+    while those include a comma ('w,' or ', '), which splits the line into one
+    field too many (3 rows in ~3,400 station-months, found 2026-11-26). Rejoin
+    the split ptype field so the row parses; it then reads as unknown precip."""
+    lines = text.split("\n")
+    if not lines or "ptype" not in lines[0]:
+        return text, 0
+    head = lines[0].rstrip("\r").split(",")
+    n, k = len(head), head.index("ptype")
+    fixed = 0
+    for i in range(1, len(lines)):
+        parts = lines[i].rstrip("\r").split(",")
+        if len(parts) == n + 1:
+            parts[k:k + 2] = [parts[k] + parts[k + 1]]
+            lines[i] = ",".join(parts)
+            fixed += 1
+    return "\n".join(lines), fixed
+
+
 def parse_csv(path_or_buf, cal: VisCalibration | None = None) -> pd.DataFrame:
     """Parse one IEM 1-minute CSV (any subset of columns) to the clean frame."""
-    raw = pd.read_csv(path_or_buf, dtype=str, keep_default_na=False)
+    text, fixed = _repair_ptype_commas(_read_text(path_or_buf))
+    if fixed:
+        log.info("repaired %d row(s) whose precip-type field contained a comma", fixed)
+    raw = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
     if "valid(UTC)" not in raw.columns:
         raise ValueError(f"expected a 'valid(UTC)' column, got {list(raw.columns)[:4]}; "
                          "request the data with tz=UTC")

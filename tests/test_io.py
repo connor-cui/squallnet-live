@@ -290,3 +290,17 @@ def test_apply_probe_keeps_stations_with_data_on_any_probe_day():
 
 def test_agreement_on_empty_pairs_reports_none():
     assert "note" in visibility.agreement(pd.DataFrame(), CAL)
+
+def test_ptype_field_containing_a_comma_is_repaired(tmp_path):
+    rows = [["TST", "T", "2022-01-15 12:00", 30, 20, 5, 270, 9, 0.1, "D", "NP", 29.9]]
+    text = csv_text(rows) + "TST,T,2022-01-15 12:01,30,20,5,270,9,0.1,N,w,,29.9\n"     # 'w,' ptype
+    f = tmp_path / "x.csv"
+    f.write_text(text)
+    df = asos1min.to_minute_grid(asos1min.parse_csv(f, CAL))
+    assert len(df) == 2 and df["ptype"].iloc[1] == "w"          # the stray comma is dropped
+    assert bool(df["is_unknown_precip"].iloc[1]) and not bool(df["is_snow"].iloc[1])
+    assert df["pres_hpa"].iloc[1] == pytest.approx(29.9 * 33.8639)
+    g = tmp_path / "x.csv.gz"
+    with gzip.open(g, "wt") as fh:
+        fh.write(text)
+    assert len(asos1min.parse_csv(g, CAL)) == 2
