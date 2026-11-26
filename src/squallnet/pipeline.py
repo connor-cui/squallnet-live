@@ -107,11 +107,11 @@ def final_label_version(provisional_versions) -> str:
 
 # ---------- day sample and HRRR tasks ---------------------------------------
 def make_day_sample(catalog: pd.DataFrame, winters, n_nonevent: int, seed: int,
-                    allow_holdout: bool = False) -> pd.DataFrame:
+                    allow_holdout: bool = False, coverage: pd.DataFrame | None = None) -> pd.DataFrame:
     _guard(winters, allow_holdout)
     if not str(catalog["label_version"].iloc[0]).startswith("final-"):
         raise ValueError("sample days only from the FINAL label (run lake-final first)")
-    return pd.concat([dataset.sample_days(catalog, w, n_nonevent, seed + w) for w in winters],
+    return pd.concat([dataset.sample_days(catalog, w, n_nonevent, seed + w, coverage) for w in winters],
                      ignore_index=True)
 
 

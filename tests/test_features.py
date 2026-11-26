@@ -278,3 +278,13 @@ def test_cached_station_features_give_identical_rows():
             b = features.build_row(s, issue, obs_by, pts, nb, obs_feats=of)
             ok, key = same(a, b)
             assert ok, (s, issue, key)
+
+def test_day_sample_skips_days_without_label_data():
+    cat = pd.DataFrame({"winter": 2021, "strict": True, "onset": [T("2022-01-15 14:00"), T("2021-12-10 03:00")]})
+    hours = pd.date_range("2021-11-01", "2022-04-01", freq="h", tz="UTC", inclusive="left")
+    frac = np.where(hours < T("2022-01-01"), 0.0, 1.0)        # no visibility Nov-Dec
+    cov = pd.DataFrame({"station": "AAA", "hour": hours, "frac": frac})
+    s = dataset.sample_days(cat, 2021, n_nonevent=200, seed=3, coverage=cov)
+    assert s["day"].min() >= T("2022-01-01")
+    assert s["event_day"].sum() == 1                            # the Dec event day has no label data
+    assert s["weight"].sum() == pytest.approx(90)               # Jan-Mar 2022 = 90 usable days

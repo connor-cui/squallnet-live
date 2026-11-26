@@ -239,7 +239,9 @@ def cmd_sample_days(a):
     _holdout_banner(a)
     cat = pd.read_parquet(_base(a) / "catalog_final.parquet")
     winters = [HOLDOUT_W] if a.holdout else a.winters
-    d = make_day_sample(cat, winters, a.n_nonevent, a.seed, allow_holdout=a.holdout)
+    cov_p = _base(a) / "onemin_coverage.parquet"
+    cov = pd.read_parquet(cov_p) if cov_p.exists() else None
+    d = make_day_sample(cat, winters, a.n_nonevent, a.seed, allow_holdout=a.holdout, coverage=cov)
     out = _base(a) / "day_sample.csv"
     d.to_csv(out, index=False)
     if a.holdout:

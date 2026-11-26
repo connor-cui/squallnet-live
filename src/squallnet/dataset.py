@@ -36,8 +36,22 @@ def winter_days(winter: int, hrrr_only: bool = True) -> pd.DatetimeIndex:
     return days
 
 
-def sample_days(catalog: pd.DataFrame, winter: int, n_nonevent: int, seed: int) -> pd.DataFrame:
+def usable_days(coverage: pd.DataFrame, min_frac: float = 0.8, min_share: float = 0.5) -> pd.DatetimeIndex:
+    """UTC days on which at least `min_share` of station-hours have >= min_frac
+    of their minutes (the label can only be scored there). Found 2026-11-25:
+    IEM has no 1-minute visibility at all in Nov-Dec 2020."""
+    c = coverage.assign(day=pd.to_datetime(coverage["hour"], utc=True).dt.normalize())
+    share = c.assign(ok=c["frac"] >= min_frac).groupby("day")["ok"].mean()
+    return pd.DatetimeIndex(share.index[share >= min_share])
+
+
+def sample_days(catalog: pd.DataFrame, winter: int, n_nonevent: int, seed: int,
+                coverage: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Days without usable label data (see usable_days) are left out of the
+    sample and of the weights, when coverage is given."""
     days = winter_days(winter)
+    if coverage is not None:
+        days = days[days.isin(usable_days(coverage))]
     strict = catalog[(catalog["winter"] == winter) & catalog["strict"].astype(bool)]
     ev_days = pd.DatetimeIndex(pd.to_datetime(strict["onset"], utc=True)).normalize().unique()
     is_ev = days.isin(ev_days)
