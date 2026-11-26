@@ -70,6 +70,45 @@ def make_queue(catalog: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
     return q[QUEUE_COLUMNS]
 
 
+# ---------- near-miss side samples (do relaxed rules add real squalls?) -------
+SIDE_GROUPS = {
+    # recovered within 90 min, but fewer than 2 of the 3 supporting signals
+    "near_signals": lambda c: (c["event_class"] == "other") & c["recovered"].astype(bool) & (c["n_signals"] < 2),
+    # 2+ signals, but visibility not back to 2 mi within 90 min (and not synoptic)
+    "near_recovery": lambda c: (c["event_class"] == "other") & ~c["recovered"].astype(bool) & (c["n_signals"] >= 2),
+}
+
+
+def make_side_queue(catalog: pd.DataFrame, n_each: int, seed: int) -> pd.DataFrame:
+    """Seeded random sample from each near-miss group (hand-check winters only).
+    Kept apart from the G1 queue: it decides whether a relaxed label would add
+    real squalls, before any model is trained."""
+    cat = catalog.copy()
+    cat["onset"] = pd.to_datetime(cat["onset"], utc=True)
+    w = cat["onset"].map(lambda t: config.winter_of(t.to_pydatetime()))
+    cat = cat[w.isin(config.HANDCHECK_WINTERS)].reset_index(drop=True)
+    rng = np.random.default_rng(seed)
+    parts = []
+    for g, rule in SIDE_GROUPS.items():
+        sub = cat[rule(cat)].reset_index(drop=True)
+        sub = sub.iloc[rng.permutation(len(sub))[:n_each]]
+        parts.append(sub.assign(group=g))
+    s = pd.concat(parts, ignore_index=True)
+    return pd.DataFrame({"queue_order": np.arange(1, len(s) + 1), "group": s["group"], "station": s["station"],
+                         "onset": s["onset"].map(lambda t: t.isoformat()), "event_class": s["event_class"],
+                         "label_version": s["label_version"], "sample_seed": seed})
+
+
+def record_verdict(path: Path, queue_row, verdict: str, note: str = "") -> None:
+    """Non-interactive verdict (used when judging from saved panels)."""
+    if verdict not in VERDICTS.values():
+        raise ValueError(f"verdict must be one of {sorted(VERDICTS.values())}")
+    append_verdict(path, dict(queue_order=queue_row.queue_order, station=queue_row.station,
+                              onset=queue_row.onset, event_class=queue_row.event_class,
+                              label_version=queue_row.label_version, verdict=verdict, note=note,
+                              checked_at_utc=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+
+
 def load_csv(path: Path, columns) -> pd.DataFrame:
     if Path(path).exists():
         return pd.read_csv(path)

@@ -142,3 +142,20 @@ def test_holdout_guard():
     assert config.split_of(pd.Timestamp("2026-01-10").to_pydatetime()) == "holdout"
     assert config.split_of(pd.Timestamp("2024-11-01").to_pydatetime()) == "g2_check"
     assert config.winter_of(pd.Timestamp("2024-06-01").to_pydatetime()) is None
+
+
+def test_side_queue_groups_and_record_verdict(tmp_path):
+    rows = []
+    for k in range(30):
+        rows.append(dict(station=f"S{k}", onset=pd.Timestamp(f"2022-01-{k % 28 + 1:02d} 12:00", tz="UTC"),
+                         event_class="other" if k < 20 else "squall", recovered=k < 10, n_signals=1 if k < 10 else 2,
+                         label_version="v1", min_vis_mi=0.3))
+    rows.append({**rows[0], "onset": pd.Timestamp("2026-01-05 12:00", tz="UTC")})       # holdout: never sampled
+    q = handcheck.make_side_queue(pd.DataFrame(rows), n_each=5, seed=1)
+    assert q["group"].value_counts().to_dict() == {"near_signals": 5, "near_recovery": 5}
+    assert all(pd.Timestamp(t).year < 2026 for t in q["onset"])
+    handcheck.record_verdict(tmp_path / "side.csv", next(q.itertuples(index=False)), "squall", "band at +0")
+    h = handcheck.load_handcheck(tmp_path / "side.csv")
+    assert h.loc[0, "verdict"] == "squall" and h.loc[0, "note"] == "band at +0"
+    with pytest.raises(ValueError):
+        handcheck.record_verdict(tmp_path / "side.csv", next(q.itertuples(index=False)), "maybe")
