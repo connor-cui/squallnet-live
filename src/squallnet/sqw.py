@@ -3,7 +3,8 @@
 
 History: IEM https://mesonet.agron.iastate.edu/api/1/vtec/sbw_interval.geojson
   params begints, endts (ISO UTC), ph=SQ (checked in IEM source 2026-11-25;
-  property names below are UNVERIFIED until one real response is checked).
+  phenomena, significance, polygon_begin/end, expire, eventid confirmed in the
+  audit's 2024-25 sample file).
 Live: api.weather.gov /alerts/active?event=Snow Squall Warning (User-Agent required).
 
 An event is "warned" if the station lies inside a Snow Squall Warning polygon

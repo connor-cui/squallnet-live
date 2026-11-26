@@ -1,6 +1,6 @@
 # AI-assisted (Claude), 2026-11-25, see ai_log.md
 """METAR observations in one standard frame, from two sources:
-- IEM asos.py history CSV (training winters; params UNVERIFIED, see download.py)
+- IEM asos.py history CSV (training winters; params checked 2026-11-25, see download.py)
 - aviationweather.gov Data API JSON (live; fields checked 2026-11-25)
 
 Model inputs come from METARs both in training and live, so the model never

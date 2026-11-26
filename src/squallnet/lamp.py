@@ -8,8 +8,8 @@ History: IEM https://mesonet.agron.iastate.edu/cgi-bin/request/mos.py
   therefore against 6-hourly runs (stale by up to ~6 h) and must say so; the
   fair hourly comparison is the live season, where we archive every run.
 
-LAMP visibility is a category (vis column). Category -> upper bound (mi),
-UNVERIFIED against MDL documentation:
+LAMP visibility is a category (vis column). Categories (MDL LAMP card v2.7.0,
+checked 2026-11-25):
   1: < 1/2, 2: 1/2 to < 1, 3: 1 to < 2, 4: 2 to < 3, 5: 3 to 5, 6: 6, 7: > 6.
 Score = -category (lower category = more likely collapse); the threshold is
 chosen on the calibration winter like every other baseline.

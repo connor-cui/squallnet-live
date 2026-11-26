@@ -113,8 +113,9 @@ def live_frame(log_dirs, catalog: pd.DataFrame, coverage: pd.DataFrame, model_sh
 def lamp_scores(df: pd.DataFrame, lamp_dir: Path, horizon_min: int = 60) -> tuple[pd.Series, dict]:
     """-min LAMP visibility category over (issue, issue + horizon] from the
     newest run archived at the issue time that was out by then (run time +
-    latency <= issue). Archive field names are UNVERIFIED: missing fields or
-    files give NaN, and the counts are returned so empty archives are noticed."""
+    latency <= issue). Field names (station, runtime, ftime, vis) match both the
+    NOMADS parser and IEM mos.json (checked 2026-11-25); missing fields or files
+    give NaN, and the counts are returned so empty archives are noticed."""
     out = np.full(len(df), np.nan)
     stats = {"archives_missing": 0, "archives_empty_or_unreadable": 0}
     cache = {}
