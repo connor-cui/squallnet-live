@@ -1,0 +1,81 @@
+blind_id,verdict,note,checked_at_utc
+B001,squall,"narrow N-S band crosses station at +0; 10 to 0.3 mi, back in 15 min; snow; borderline warm (~2 C)",2026-11-26T17:28:35+00:00
+B002,not_squall,"field of light cellular lake-streamer echoes, no organized band arriving; repeated dips = lake-effect showers",2026-11-26T17:28:35+00:00
+B003,squall,"sharp leading edge of moderate echoes passes; gust ~37 kt, temp drop, pressure rise, recovers in ~35 min (arctic front)",2026-11-26T17:28:35+00:00
+B004,not_squall,"edge of broad snow shield; light wind, no gust or temp drop, gradual recovery",2026-11-26T17:28:35+00:00
+B005,not_squall,huge uniform moderate snow shield (nor'easter); vis <=0.5 for 90+ min = synoptic,2026-11-26T17:29:22+00:00
+B006,squall,"narrow WSW-ENE streamers cross station; 10 to 0.2 mi, back in 12 min, again at +40; weak echoes and gusts (weak case)",2026-11-26T17:29:22+00:00
+B007,squall,"convective snow cell passes station; 10 to 0.5 mi, gust 27 kt, back in 20 min; borderline warm ~2 C, snow reported",2026-11-26T17:29:22+00:00
+B008,squall,"WSW-ENE band moves south over station at +0; gust 33 kt, slight temp drop; textbook band",2026-11-26T17:29:22+00:00
+B009,unsure,"traces squall-like (gust 35, temp drop, pressure rise, 20-min snow burst) but radar frames from -15 on are blank everywhere (missing data)",2026-11-26T17:30:04+00:00
+B010,not_squall,"broad shield with embedded cells (arctic front in big storm); vis stays <=1.5 for 90+ min, no recovery = synoptic/blizzard",2026-11-26T17:30:04+00:00
+B011,squall,"southern edge of narrow NE-SW band passes; 10 to 0.35 mi, gust 28 kt, back in 18 min",2026-11-26T17:30:04+00:00
+B012,not_squall,broad moderate shield over whole area; vis low 45+ min = synoptic,2026-11-26T17:30:04+00:00
+B013,squall,"narrow WSW-ENE band moves over station at +0; 10 to 0.4 mi, gust 28 kt, back in ~25 min",2026-11-26T17:30:44+00:00
+B014,not_squall,broad moderate shield covers station all hour; vis low ~50 min = synoptic,2026-11-26T17:30:44+00:00
+B015,unsure,light cellular echoes over station all hour; heavier cell lines up with drop (gust 28) but prior vis only ~7 mi in light echoes; ambiguous,2026-11-26T17:30:44+00:00
+B016,not_squall,40-50 dBZ line but temperature ~15 C = rain; single snow code spurious,2026-11-26T17:30:44+00:00
+B017,not_squall,"broad moderate shield, vis low 90+ min = synoptic",2026-11-26T17:31:27+00:00
+B018,not_squall,"band arrives at +0 but stalls over station; vis <=0.5 for 90 min, does not pass",2026-11-26T17:31:27+00:00
+B019,not_squall,"small band develops in place over station; gradual 25-min decline, light wind, sits ~45 min",2026-11-26T17:31:27+00:00
+B020,squall,"single convective cell (lake-effect cells upstream) moves across station; 10 to 0.3 mi, over in ~25 min (weak)",2026-11-26T17:31:27+00:00
+B021,squall,"narrow WSW-ENE streamer band crosses station at +0; sharp 10 to 0.2 mi, gust bump, temp drop, back in ~20 min",2026-11-26T17:32:07+00:00
+B022,squall,"cluster of convective cells moves NE across station; 10 to 0.4 mi, back in ~35 min",2026-11-26T17:32:07+00:00
+B023,squall,"textbook SW-NE squall line passes at +0; gust 40 kt, sharp collapse, temp drop, back in ~30 min",2026-11-26T17:32:07+00:00
+B024,squall,"NE-SW line passes at +0; gust 39 kt, pressure jump, temp drop, back in ~20 min",2026-11-26T17:32:07+00:00
+B025,not_squall,broad shield with banding; sharp drop but vis <1 for 90 min = synoptic,2026-11-26T17:32:40+00:00
+B026,not_squall,"broad shield, vis low 70+ min = synoptic",2026-11-26T17:32:40+00:00
+B027,not_squall,"broad shield, gradual decline, stays low = synoptic",2026-11-26T17:32:40+00:00
+B028,not_squall,"broad shield, vis low most of 90 min = synoptic",2026-11-26T17:32:40+00:00
+B029,not_squall,"broad shield with embedded heavier cells; vis low ~45 min, gradual recovery = synoptic",2026-11-26T17:33:18+00:00
+B030,squall,"N-S band moves east across station; 10 to 0.3 mi, back after ~45 min, modest gust, slight temp drop (wide band, slow passage)",2026-11-26T17:33:18+00:00
+B031,not_squall,small cluster anchored at the lakeshore stays over station 30+ min = lake-effect,2026-11-26T17:33:18+00:00
+B032,not_squall,"broad cellular snow area, vis <3 mi for 90+ min = synoptic",2026-11-26T17:33:18+00:00
+B033,not_squall,"broad shield, vis low 90 min = synoptic",2026-11-26T17:33:57+00:00
+B034,unsure,all radar frames blank over New England (missing data); traces show two short snow bursts with gusts,2026-11-26T17:33:57+00:00
+B035,squall,"small convective cells pass; 10 to 0.5 mi, back in ~8 min, second burst at +25 (weak)",2026-11-26T17:33:57+00:00
+B036,unsure,"band approaching from W at -30/-15, traces squall-like (gust 33+, temp drop, pressure jump), but frames from +0 blank (missing data)",2026-11-26T17:33:57+00:00
+B037,not_squall,"broad shield, vis low 90 min = synoptic",2026-11-26T17:34:34+00:00
+B038,not_squall,"broad banded snow area, vis low ~70 min = synoptic",2026-11-26T17:34:34+00:00
+B039,squall,"WSW-ENE band of cells crosses station; 10 to 0.4 mi, gust 29 kt, back in ~15 min, second burst +40",2026-11-26T17:34:34+00:00
+B040,squall,"WSW-ENE band moves over station at +0 with pressure jump ~1.5 hPa, temp drop, gust 24; vis ~0.5 for ~35 min as band passes, recovers by +55",2026-11-26T17:34:34+00:00
+B041,squall,"textbook SW-NE band passes moving SE; gust 33 kt, back in ~25 min, second band +60",2026-11-26T17:35:08+00:00
+B042,squall,"convective snow cell crosses station; 10 to 0.4 mi, gust 34 kt, partial recovery in ~20 min, more cells follow",2026-11-26T17:35:08+00:00
+B043,not_squall,"band arrives but vis <=1 mi for 90 min; stalls, does not pass",2026-11-26T17:35:08+00:00
+B044,not_squall,WSW-ENE band arrives and sits over station; vis <=1 mi for 90 min with steady cold advection; no passage,2026-11-26T17:35:08+00:00
+B045,not_squall,"broad shield, vis low 90 min = synoptic",2026-11-26T17:35:44+00:00
+B046,squall,"band of convective cells passes over station; sharp 10 to 0.3 mi, back in ~15 min",2026-11-26T17:35:44+00:00
+B047,squall,"SW-NE squall line passes at +0; gust 35 kt, temp drop, back in ~10 min",2026-11-26T17:35:44+00:00
+B048,not_squall,"only light scattered echoes at station, no organized band or cell; gradual drop, winds pick up after (light snow / blowing snow)",2026-11-26T17:35:44+00:00
+B049,squall,"band of cells reaches station at +0; sharp 10 to 0.3 mi, back in ~8 min, gust 21; ~1-2 C",2026-11-26T17:36:20+00:00
+B050,squall,"narrow WSW-ENE streamer reaches coastal station at +0; 10 to 0.3 mi, back by +25",2026-11-26T17:36:20+00:00
+B051,not_squall,"no precipitation echo near station, hazy 2-6 mi before, one snow code = fog/haze",2026-11-26T17:36:20+00:00
+B052,squall,"band of cells passes over station; 10 to 0.3 mi, back by +20, temp dip",2026-11-26T17:36:20+00:00
+B053,not_squall,"band of moderate-heavy echoes passes and timing fits, but ~3 C at onset (above the ~2 C cutoff) = likely wet/mixed",2026-11-26T17:36:58+00:00
+B054,squall,"narrow WSW-ENE band along Long Island Sound passes; 10 to 0.4 mi, back by +18",2026-11-26T17:36:58+00:00
+B055,not_squall,"broad shield, vis low ~55 min = synoptic",2026-11-26T17:36:58+00:00
+B056,squall,"band of convective cells passes over Cape Cod; 10 to 0.5 mi, back by +22",2026-11-26T17:36:58+00:00
+B057,squall,"convective cells cross station; sharp 10 to 0.1 mi, gust 28 kt, back in ~15 min",2026-11-26T17:37:38+00:00
+B058,not_squall,broad shield with embedded heavier band; vis low 90 min = synoptic,2026-11-26T17:37:38+00:00
+B059,not_squall,narrow band anchored along Lake Superior shoreline shifts onto station and lingers; low ~30 min then partial = lake-effect,2026-11-26T17:37:38+00:00
+B060,squall,"Feb 19 2022 squall line passes; gust 31 kt, temp drop, pressure jump, back in ~20 min",2026-11-26T17:37:38+00:00
+B061,squall,"SW-NE band moves over station; 10 to 0.1 mi, back by +20; second band at +50",2026-11-26T17:38:16+00:00
+B062,not_squall,"broad shield, vis low 90 min = synoptic",2026-11-26T17:38:16+00:00
+B063,not_squall,"no real precipitation echo (clear-air speckle), -15 C, light wind, brief snow codes = fog/ice crystals",2026-11-26T17:38:16+00:00
+B064,squall,"light organized band crosses station; 10 to 0.5 mi in minutes, two dips over ~40 min, back by +27, gusts up (weak echoes <~20 dBZ)",2026-11-26T17:38:16+00:00
+B065,not_squall,"broad heavy shield, gradual decline, vis low 90 min = synoptic",2026-11-26T17:38:50+00:00
+B066,squall,"convective cell passes over station; 10 to 0.5 mi, gust 23 kt, back in ~9 min",2026-11-26T17:38:50+00:00
+B067,squall,"cold-front burst comes ashore; gust 33 kt, temp ~4 to 0.5 C, pressure jump; sharp drop, back in ~8 min",2026-11-26T17:38:50+00:00
+B068,not_squall,"broad shield, vis low 90 min = synoptic",2026-11-26T17:38:50+00:00
+B069,squall,"Feb 19 2022 squall line passes at +0; gust 34 kt, sharp collapse, back in ~23 min",2026-11-26T17:39:24+00:00
+B070,squall,"convective snow cell (spring popcorn showers) passes over station; 10 to 0.3 mi, back within ~25 min, more cells after",2026-11-26T17:39:24+00:00
+B071,not_squall,"no precipitation echo near station, hazy ~5 mi before = brief fog dip",2026-11-26T17:39:24+00:00
+B072,squall,"textbook SW-NE band passes over station; sharp collapse, back in ~12 min",2026-11-26T17:39:24+00:00
+B073,not_squall,"small near-stationary snow shower over station all hour; hazy 4-7 mi before with wobbles, one brief dip, light wind, no band arriving",2026-11-26T17:40:00+00:00
+B074,not_squall,N-S bands move east but ~9-13 C = rain,2026-11-26T17:40:00+00:00
+B075,squall,"N-S band moves east across station at +0; gust 32 kt, temp ~4 to 1 C, pressure rise, back in ~30 min, snow reported",2026-11-26T17:40:00+00:00
+B076,squall,"WSW-ENE band passes; gust 30 kt, 10 to 0.2 mi, back in ~14 min",2026-11-26T17:40:00+00:00
+B077,not_squall,"no precipitation echo near station; fog-like values before and after, two snow codes, calm = fog",2026-11-26T17:40:36+00:00
+B078,unsure,"all radar frames empty even inland where it snowed (Feb 19 2022, missing data); traces show short snow burst with gusts",2026-11-26T17:40:36+00:00
+B079,not_squall,"broad shield, vis low ~60 min, slow partial recovery = synoptic",2026-11-26T17:40:36+00:00
+B080,squall,"WSW-ENE band passes over station; 10 to 0.4 mi, back by +13, gust 21 kt",2026-11-26T17:40:36+00:00
