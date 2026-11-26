@@ -117,7 +117,8 @@ def lamp_scores(df: pd.DataFrame, lamp_dir: Path, horizon_min: int = 60) -> tupl
     NOMADS parser and IEM mos.json (checked 2026-11-25); missing fields or files
     give NaN, and the counts are returned so empty archives are noticed."""
     out = np.full(len(df), np.nan)
-    stats = {"archives_missing": 0, "archives_empty_or_unreadable": 0}
+    stats = {"archives_missing": 0, "archives_empty_or_unreadable": 0, "rows_scored": 0,
+             "rows_from_6hourly_fallback": 0}
     cache = {}
     for i, (s, t) in enumerate(zip(df["station"], pd.to_datetime(df["issue"], utc=True))):
         p = Path(lamp_dir) / f"lav_{t:%Y%m%dT%H%M}.json"
@@ -148,6 +149,9 @@ def lamp_scores(df: pd.DataFrame, lamp_dir: Path, horizon_min: int = 60) -> tupl
                           errors="coerce")   # LAMP valid times are on the hour: (HH:20, HH+2:00]
         if v.notna().any():
             out[i] = -float(v.min())
+            stats["rows_scored"] += 1
+            if "source" in a and (a["source"] == "iem_6hourly").any():
+                stats["rows_from_6hourly_fallback"] += 1
     return pd.Series(out, index=df.index), stats
 
 

@@ -268,7 +268,8 @@ def test_live_winter_months_are_refreshed():
             download.download_onemin(["AAA"], [2026], C(), now=now)
         finally:
             download.raw_dir_for = orig
-    # Nov fetched once (old), Dec and Jan fetched both times, Feb/Mar not yet
-    assert calls.count("2026-11-01T00:00Z") == 1
+    # no fetch after month end + 7 days is on record (the fake writes no log), so every started
+    # month is fetched again each time; Feb/Mar have not started yet
+    assert calls.count("2026-11-01T00:00Z") == 2
     assert calls.count("2026-12-01T00:00Z") == 2 and calls.count("2027-01-01T00:00Z") == 2
     assert not any(c.startswith("2027-02") or c.startswith("2027-03") for c in calls)

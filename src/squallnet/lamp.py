@@ -69,9 +69,18 @@ def newest_lamp_run(issue: pd.Timestamp, latency_min: int = LAMP_LATENCY_MIN) ->
     return run if run <= t else run - pd.Timedelta(hours=1)
 
 
-def _cols(line: str) -> list[str]:
-    body = line[5:]
+def _cols(line: str, start: int = 5) -> list[str]:
+    body = line[start:]
     return [body[i:i + 3].strip() for i in range(0, len(body), 3)]
+
+
+def _hr_start(hr_line: str) -> int:
+    """Start of the first 3-character column, from the HR row: the column
+    right-aligns two-digit hours, so it starts one character before the first
+    digit. Using it for the other rows keeps a block aligned whether or not
+    its lines carry a leading space (Stage-1b audit: 'VIS   7999  3')."""
+    first_digit = next(i for i, ch in enumerate(hr_line) if ch.isdigit())
+    return first_digit - 1
 
 
 def parse_lavtxt(text: str, stations: set | None = None) -> pd.DataFrame:
@@ -79,7 +88,7 @@ def parse_lavtxt(text: str, stations: set | None = None) -> pd.DataFrame:
     4-letter ICAO ids to keep (None = all)."""
     import re
     head = re.compile(r"^\s*([A-Z0-9]{4})\s+.*GFS LAMP\s+(\d{4})\s+UTC\s+(\d{1,2})/(\d{1,2})/(\d{4})")
-    rows, cur, run, hrs = [], None, None, None
+    rows, cur, run, hrs, start = [], None, None, None, 5
     for line in text.splitlines():
         m = head.match(line)
         if m:
@@ -90,11 +99,12 @@ def parse_lavtxt(text: str, stations: set | None = None) -> pd.DataFrame:
             continue
         if cur is None or (stations is not None and cur not in stations):
             continue
-        label = line[:5].strip()
+        label = line.strip().split(" ")[0] if line.strip() else ""
         if label == "HR":
-            hrs = [int(x) for x in _cols(line) if x.isdigit()]
+            start = _hr_start(line)
+            hrs = [int(x) for x in _cols(line, start) if x.isdigit()]
         elif label == "VIS" and hrs:
-            vals = _cols(line)
+            vals = _cols(line, start)
             for h, v in zip(hrs, vals):
                 cat = int(v) if v.isdigit() and int(v) in VIS_CATEGORY_MI else None
                 rows.append({"station": cur, "runtime": run.strftime("%Y-%m-%d %H:%M"),

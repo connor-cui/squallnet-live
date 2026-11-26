@@ -1,8 +1,13 @@
-# AI-assisted (Claude), 2026-11-25, see ai_log.md
+# AI-assisted (Claude), 2026-11-25, see ai_log.md (revised after the Stage-1b audit)
 """Run HRRR extraction tasks on this machine (same job as the Colab notebook):
 one small parquet per (cycle, forecast hour), skipped if already present, so
-the run can stop and resume at any time. Downloads in parallel threads (the
-connection, ~7.5 MB/s here, is the limit; decoding is ~1.6 s per file).
+the run can stop and resume at any time.
+
+- Memory: station values are taken from each GRIB message right away
+  (hrrr.extract_points), so a task needs a few MB, not ~460 MB.
+- The model grid (lat/lon) is decoded once and cached in grid.npz; to get it,
+  tasks are tried in turn, so one missing file can't jam the run.
+- Downloads run in a few threads; the connection (~7.5 MB/s here) is the limit.
 """
 from __future__ import annotations
 
@@ -11,6 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from . import hrrr
@@ -19,7 +25,25 @@ from .netclient import PoliteClient
 log = logging.getLogger(__name__)
 
 
-def run_tasks(tasks: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, workers: int = 6,
+def grid(tasks: pd.DataFrame, out_dir: Path, make_client, max_tries: int = 20):
+    cache = Path(out_dir) / "grid.npz"
+    if cache.exists():
+        z = np.load(cache)
+        return z["lat"], z["lon"]
+    last = None
+    for url in tasks["url"].head(max_tries):
+        try:
+            g, rc = hrrr.fetch_subset(make_client(), url)
+            _, lat, lon = hrrr.decode(g, rc, want_latlon=True)
+            np.savez_compressed(cache, lat=lat, lon=lon)
+            return lat, lon
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log.warning("grid from %s failed: %r", url, e)
+    raise RuntimeError(f"could not decode the HRRR grid from the first {max_tries} tasks: {last!r}")
+
+
+def run_tasks(tasks: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, workers: int = 2,
               time_budget_min: float | None = None, client_factory=None) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -27,16 +51,13 @@ def run_tasks(tasks: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, worker
     if todo.empty:
         return {"done": 0, "failed": 0, "left": 0}
     make_client = client_factory or (lambda: PoliteClient(pause_s=0, backoff_s=10, max_retries=3))
-    first = make_client()
-    grib, recs = hrrr.fetch_subset(first, todo["url"].iloc[0])
-    _, lat, lon = hrrr.decode(grib, recs, want_latlon=True)
+    lat, lon = grid(todo, out_dir, make_client)
     idx = hrrr.nearest_indices(lat, lon, stations["lat"].to_numpy(), stations["lon"].to_numpy())
     names = stations["station"].tolist()
 
     def one(r):
         g, rc = hrrr.fetch_subset(make_client(), r.url)
-        fields, _, _ = hrrr.decode(g, rc, want_latlon=False)
-        df = hrrr.extract(fields, idx, names, pd.Timestamp(r.cycle).to_pydatetime(), int(r.fh), lat, lon)
+        df = hrrr.extract_points(g, rc, idx, names, pd.Timestamp(r.cycle).to_pydatetime(), int(r.fh), lat, lon)
         tmp = out_dir / (r.out + ".tmp")
         df.to_parquet(tmp, index=False)
         tmp.replace(out_dir / r.out)

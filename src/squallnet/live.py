@@ -44,7 +44,7 @@ METAR_API = "https://aviationweather.gov/api/data/metar"     # path UNVERIFIED (
 ALERTS_API = "https://api.weather.gov/alerts/active"
 LAMP_API = "https://mesonet.agron.iastate.edu/api/1/mos.json"
 ON_TIME_MIN = 30
-METAR_HOURS = 6        # look-back covers the 3.6 h the features need, even for a late run
+METAR_HOURS = 4        # features look back 3.5 h (reference report + 3 h pressure change)
 FROZEN_FILES = ("squallnet.pt", "calibrators.pkl", "gbm.pkl")  # what determines a live forecast
 # The forecasting code is frozen too: a change to any of these files changes
 # live forecasts without changing the model hash (Stage 4 audit).
@@ -155,16 +155,32 @@ def verify_frozen(model_dir: Path, stations_csv: Path) -> str:
 
 
 # ---------- inputs ------------------------------------------------------------
+METAR_CAP = 400
+METAR_CHUNK = 15
+
+
+def _metar_chunk(client, ids: list[str]) -> list:
+    r = client.get(METAR_API, {"ids": ",".join(ids), "format": "json", "hours": METAR_HOURS})
+    items = r.json() if r.status_code != 204 and r.text.strip() else []
+    if len(items) >= METAR_CAP:
+        if len(ids) == 1:
+            raise RuntimeError(f"{ids[0]}: {len(items)} reports in {METAR_HOURS} h hit the API cap")
+        half = len(ids) // 2
+        return _metar_chunk(client, ids[:half]) + _metar_chunk(client, ids[half:])
+    return items
+
+
 def fetch_metars(client, stations: list[str], issue: datetime) -> dict:
     """Latest METARs, keeping only reports observed AND received by `issue`."""
-    # The API returns at most 400 reports per call (docs, 2026-11-25): ~40
-    # stations x 6 h x ~1.3 reports/h stays under that.
+    # The API returns at most 400 reports per call (docs, 2026-11-25), and the
+    # cut is silent. In snowy hours 40 stations x 6 h went well over 400 (Stage-1b
+    # audit, from the 2021-22 METARs), so: 15 stations per call, 4 h look-back
+    # (features need 3.5 h), and any reply that hits the cap is split and
+    # fetched again.
     ids = ["K" + s if len(s) == 3 else s for s in stations]
     items = []
-    for k in range(0, len(ids), 40):
-        r = client.get(METAR_API, {"ids": ",".join(ids[k:k + 40]), "format": "json", "hours": METAR_HOURS})
-        if r.status_code != 204 and r.text.strip():
-            items.extend(r.json())
+    for k in range(0, len(ids), METAR_CHUNK):
+        items.extend(_metar_chunk(client, ids[k:k + METAR_CHUNK]))
     df = from_aviationweather_json(items)
     if df.empty:
         return {}
@@ -183,16 +199,15 @@ def fetch_hrrr_points(client, issue: datetime, st: pd.DataFrame, grid_cache: dic
         meta: dict = {}
         try:
             grib, recs = hrrr.fetch_subset(client, url, meta=meta)
-            need_ll = "idx" not in grid_cache
-            fields, lat, lon = hrrr.decode(grib, recs, want_latlon=need_ll)
+            if "idx" not in grid_cache:
+                _, lat, lon = hrrr.decode(grib, recs, want_latlon=True)
+                grid_cache.update(idx=hrrr.nearest_indices(lat, lon, st["lat"].to_numpy(), st["lon"].to_numpy()),
+                                  lat=lat, lon=lon)
+            frames.append(hrrr.extract_points(grib, recs, grid_cache["idx"], st["station"].tolist(), cyc, fh,
+                                              grid_cache["lat"], grid_cache["lon"]))
         except Exception as e:  # noqa: BLE001
             posted.append({"fh": fh, "url": url, "error": repr(e)[:200]})
             continue
-        if need_ll:
-            grid_cache.update(idx=hrrr.nearest_indices(lat, lon, st["lat"].to_numpy(), st["lon"].to_numpy()),
-                              lat=lat, lon=lon)
-        frames.append(hrrr.extract(fields, grid_cache["idx"], st["station"].tolist(), cyc, fh,
-                                   grid_cache["lat"], grid_cache["lon"]))
         posted.append({"fh": fh, "url": url, "last_modified": meta.get("last_modified")})
     if not frames:
         raise RuntimeError(f"no HRRR forecast hour available for cycle {cyc:%Y-%m-%d %H}z")

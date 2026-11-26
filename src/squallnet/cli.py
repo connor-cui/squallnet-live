@@ -67,7 +67,7 @@ def cmd_probe(a):
     probe.to_csv(config.PROCESSED / "onemin_probe.csv", index=False)
     t2 = apply_probe(t, probe)
     t2.to_csv(path, index=False)
-    print(f"{int(t2['covers_study'].sum())} of {len(t2)} stations have 1-minute data on every probe day -> {path}")
+    print(f"{int(t2['covers_study'].sum())} of {len(t2)} stations have 1-minute data on at least one probe day -> {path}")
 
 
 def cmd_download(a):
@@ -365,10 +365,8 @@ def cmd_freeze(a):
 # ---------- Stage 4 ----------------------------------------------------------
 def cmd_lake_temps(a):
     from .glsea import lake_temps_from_files
-    labels = {Path(p).name.split("_")[-1] for p in a.files}
-    if len({("3" in l) for l in labels}) > 1 and not a.allow_mixed:
-        raise SystemExit("these files mix GLSEA and GLSEA3 products; use one product for every winter "
-                         "(or pass --allow-mixed and say so in notebook.md)")
+    # One product for every winter: the product is stated with --product
+    # (required) and recorded in every row; file names are not trusted to tell.
     df = lake_temps_from_files(a.files, a.product)
     df.to_csv(a.out, index=False)
     print(f"{df['date'].nunique()} days x {df['lake'].nunique()} lakes ({df['date'].min()} .. {df['date'].max()}) -> {a.out}")
@@ -488,8 +486,9 @@ def main(argv=None):
     p.add_argument("--g2-report", required=True); p.add_argument("--lamp-dir")
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_live_score)
     p = sub.add_parser("lake-temps"); p.add_argument("--files", nargs="+", required=True, help="GLSEA .dat files")
-    p.add_argument("--out", required=True); p.add_argument("--product", help="e.g. GLSEA3 (ERDDAP glsea_avgtemps_3)")
-    p.add_argument("--allow-mixed", action="store_true"); p.set_defaults(f=cmd_lake_temps)
+    p.add_argument("--out", required=True)
+    p.add_argument("--product", required=True, help="the one product used for every winter, e.g. GLSEA3 (ERDDAP glsea_avgtemps_3)")
+    p.set_defaults(f=cmd_lake_temps)
     p = sub.add_parser("holdout-score"); p.add_argument("--model-dir", required=True)
     p.add_argument("--g2-report", required=True)
     p.add_argument("--warnings", help="IEM sbw_interval GeoJSON for 2025-26 (NWS comparison in the same run)")

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
+VALID_RANGE_C = (-2.0, 35.0)
 LAKES = ["Lake Superior", "Lake Michigan", "Lake Huron", "Lake Erie", "Lake Ontario", "Lake St. Clair"]
 
 
@@ -31,9 +32,12 @@ def parse_glsea_dat(text: str) -> pd.DataFrame:
         date = pd.Timestamp(year=year, month=1, day=1) + pd.Timedelta(days=doy - 1)
         for name, v in zip(LAKES, parts[2:8]):
             try:
-                rows.append({"date": date.strftime("%Y-%m-%d"), "lake": name, "temp_c": float(v)})
+                x = float(v)
             except ValueError:
-                pass
+                continue
+            # physical range check: sentinels such as -99 or 999 become missing
+            rows.append({"date": date.strftime("%Y-%m-%d"), "lake": name,
+                         "temp_c": x if VALID_RANGE_C[0] <= x <= VALID_RANGE_C[1] else float("nan")})
     return pd.DataFrame(rows, columns=["date", "lake", "temp_c"])
 
 

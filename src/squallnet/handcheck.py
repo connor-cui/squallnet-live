@@ -32,8 +32,10 @@ VERDICTS = {"y": "squall", "n": "not_squall", "u": "unsure"}
 # rounded down to 5 minutes; a missing radar file gives a map without radar.
 RADAR_IMG = ("https://mesonet.agron.iastate.edu/archive/data/{y:%Y/%m/%d}/GIS/"
              "uscomp/n0q_{t:%Y%m%d%H%M}.png")
+# No warning-polygon layer: NWS warnings are a baseline the model is scored
+# against, so the judge must not see them (Stage-1b audit).
 RADMAP = ("https://mesonet.agron.iastate.edu/GIS/radmap.php?layers[]=nexrad&layers[]=uscounties"
-          "&layers[]=sbw&bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&ts={t:%Y%m%d%H%M}&width=640&height=480")
+          "&bbox={x0:.2f},{y0:.2f},{x1:.2f},{y1:.2f}&ts={t:%Y%m%d%H%M}&width=640&height=480")
 
 
 def radar_links(onset: pd.Timestamp, offsets_min=(-30, -15, 0, 15, 30), lat: float | None = None,
@@ -129,8 +131,10 @@ def precision_first(handcheck: pd.DataFrame, queue: pd.DataFrame, version: str, 
     """Precision over the first n queue positions of this label version.
     'unsure' counts as not a squall; unjudged positions are reported."""
     q = queue[queue["label_version"] == version].sort_values("queue_order").head(n)
-    h = handcheck[handcheck["label_version"] == version].drop_duplicates("queue_order", keep="last")
-    j = q.merge(h[["queue_order", "verdict"]], on="queue_order", how="left")
+    # merge on the event itself (not the queue position alone), first verdict wins
+    keys = ["queue_order", "station", "onset"]
+    h = handcheck[handcheck["label_version"] == version].drop_duplicates(keys, keep="first")
+    j = q.merge(h[keys + ["verdict"]], on=keys, how="left")
     judged = j["verdict"].notna()
     yes = int((j["verdict"] == "squall").sum())
     return {"queue_positions": len(q), "judged": int(judged.sum()),
@@ -182,3 +186,60 @@ def run_interactive(catalog_path: Path, queue_path: Path, out_path: Path, n: int
             queue_order=ev.queue_order, station=ev.station, onset=ev.onset,
             event_class=ev.event_class, label_version=version, verdict=VERDICTS[a], note=note,
             checked_at_utc=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+
+
+# ---------- blind judging (revised after the Stage-1b audit) ------------------
+# G1 events and near-miss side events are shuffled into ONE blind queue with
+# anonymous ids. Panels show only the id (no class, no signal count, no warning
+# polygons), so a verdict can't echo the label or the NWS. The mapping from id
+# to event is kept in handcheck_blind.csv and not consulted while judging.
+BLIND_COLUMNS = ["blind_id", "source", "queue_order", "station", "onset", "event_class", "label_version"]
+BLIND_VERDICT_COLUMNS = ["blind_id", "verdict", "note", "checked_at_utc"]
+
+
+def make_blind(g1_queue: pd.DataFrame, side_queue: pd.DataFrame | None, seed: int) -> pd.DataFrame:
+    parts = [g1_queue.assign(source="g1")]
+    if side_queue is not None and len(side_queue):
+        parts.append(side_queue.rename(columns={"group": "source"}))
+    b = pd.concat(parts, ignore_index=True)
+    b = b.iloc[np.random.default_rng(seed).permutation(len(b))].reset_index(drop=True)
+    b["blind_id"] = [f"B{k + 1:03d}" for k in range(len(b))]
+    return b[BLIND_COLUMNS]
+
+
+def record_blind_verdict(blind: pd.DataFrame, verdicts_path: Path, blind_id: str, verdict: str,
+                         note: str = "") -> None:
+    """One verdict per blind id, in blind-id order; refuses re-judging."""
+    if verdict not in VERDICTS.values():
+        raise ValueError(f"verdict must be one of {sorted(VERDICTS.values())}")
+    if blind_id not in set(blind["blind_id"]):
+        raise ValueError(f"unknown blind id {blind_id}")
+    done = load_csv(verdicts_path, BLIND_VERDICT_COLUMNS)
+    if blind_id in set(done["blind_id"]):
+        raise ValueError(f"{blind_id} already judged; the first verdict stands")
+    expected = blind.loc[~blind["blind_id"].isin(done["blind_id"]), "blind_id"].iloc[0]
+    if blind_id != expected:
+        raise ValueError(f"judge in order: next is {expected}, not {blind_id}")
+    pd.DataFrame([{"blind_id": blind_id, "verdict": verdict, "note": note,
+                   "checked_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}]).to_csv(
+        verdicts_path, mode="a", header=not Path(verdicts_path).exists(), index=False)
+
+
+def unblind(blind: pd.DataFrame, verdicts: pd.DataFrame) -> pd.DataFrame:
+    return blind.merge(verdicts.drop_duplicates("blind_id", keep="first"), on="blind_id", how="left")
+
+
+def blind_results(blind: pd.DataFrame, verdicts: pd.DataFrame, g1_n: int = 50) -> dict:
+    """G1 precision over the first g1_n G1 queue positions, and the squall share
+    in each near-miss group."""
+    u = unblind(blind, verdicts)
+    g1 = u[u["source"] == "g1"].sort_values("queue_order").head(g1_n)
+    judged = g1["verdict"].notna()
+    out = {"g1": {"queue_positions": len(g1), "judged": int(judged.sum()), "unjudged": int((~judged).sum()),
+                  "true_squalls": int((g1["verdict"] == "squall").sum())}}
+    out["g1"]["precision"] = out["g1"]["true_squalls"] / out["g1"]["judged"] if out["g1"]["judged"] else float("nan")
+    for grp, d in u[u["source"] != "g1"].groupby("source"):
+        j = d["verdict"].notna()
+        out[grp] = {"judged": int(j.sum()), "squalls": int((d["verdict"] == "squall").sum()),
+                    "share": float((d["verdict"] == "squall").sum() / j.sum()) if j.any() else float("nan")}
+    return out

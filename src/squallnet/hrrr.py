@@ -159,6 +159,41 @@ def decode(grib: bytes, recs: list[IdxRecord], want_latlon: bool = True):
     return fields, lat, lon
 
 
+def extract_points(grib: bytes, recs: list[IdxRecord], idx: list[tuple[int, int]], stations: list[str],
+                   cycle: datetime, fh: int, lat2d=None, lon2d=None) -> pd.DataFrame:
+    """Like decode() + extract(), but keeps only the station values of each
+    message and drops the full field at once (a decoded field is ~15 MB;
+    holding ~30 per task in several threads does not fit in this laptop's
+    memory; Stage-1b audit)."""
+    import eccodes
+    cols = {"station": stations, "cycle": [cycle] * len(stations), "fh": [fh] * len(stations),
+            "valid": [cycle + timedelta(hours=fh)] * len(stations)}
+    if lat2d is not None:
+        cols["grid_lat"] = [float(lat2d[j, i]) for j, i in idx]
+        cols["grid_lon"] = [float(lon2d[j, i]) for j, i in idx]
+    pos = 0
+    for r in recs:
+        n = (r.end - r.start + 1) if r.end is not None else len(grib) - pos
+        msg = grib[pos:pos + n]
+        pos += n
+        if len(msg) != n or msg[:4] != b"GRIB":
+            raise RuntimeError(f"record {r.key}: bad message bytes at offset {pos - n}")
+        gid = eccodes.codes_new_from_message(msg)
+        try:
+            try:
+                ni = eccodes.codes_get(gid, "Ni")
+            except eccodes.KeyValueNotFoundError:
+                ni = eccodes.codes_get(gid, "Nx")
+            values = eccodes.codes_get_values(gid)
+            cols[r.key] = [float(values[j * ni + i]) for j, i in idx]
+            values = None          # free the full field before the next message
+        finally:
+            eccodes.codes_release(gid)
+    if pos != len(grib):
+        raise RuntimeError(f"{len(grib) - pos} bytes left over after {len(recs)} messages")
+    return pd.DataFrame(cols)
+
+
 def nearest_indices(lat2d, lon2d, lats, lons) -> list[tuple[int, int]]:
     """Grid (j, i) nearest each point, by great-circle distance."""
     la = np.radians(lat2d).ravel()

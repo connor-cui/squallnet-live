@@ -14,7 +14,7 @@ import csv
 import gzip
 import io
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -79,22 +79,39 @@ def download_station_month(client: PoliteClient, station: str, month_start: date
     return out
 
 
+REFRESH_LAG_DAYS = 7
+
+
+def _last_fetches(log_path: Path) -> dict:
+    """(station, 'YYYY-MM') -> time of the latest successful fetch."""
+    if not Path(log_path).exists():
+        return {}
+    f = pd.read_csv(log_path)
+    f["fetched_utc"] = pd.to_datetime(f["fetched_utc"], utc=True)
+    g = f.groupby(["station", "month"])["fetched_utc"].max()
+    return {k: v.to_pydatetime() for k, v in g.items()}
+
+
 def download_onemin(stations: list[str], winters: list[int], client: PoliteClient | None = None,
                    now: datetime | None = None) -> int:
-    """For the live winter, months that started less than 45 days ago are
-    fetched again every time (IEM fills them in with a ~5-day lag); months not
-    started yet are skipped. Past winters are fetched once."""
+    """For the live winter, a month is fetched again until one fetch happened at
+    least REFRESH_LAG_DAYS after the month ended (IEM fills months in with a
+    ~5-day lag; Stage-1b audit: a "started < 45 days ago" rule could leave a
+    month fetched mid-month incomplete forever). Months not started yet are
+    skipped. Past winters are fetched once."""
     client = client or PoliteClient()
     now = now or datetime.now(timezone.utc)
     n = 0
     for w in winters:
         d = raw_dir_for(w)
         live = w in config.SPLITS["live"]
+        last = _last_fetches(d / "fetch_log.csv") if live else {}
         for s in stations:
             for ms in config.month_starts(w):
                 if live and ms > now:
                     continue
-                refresh = live and (now - ms).days < 45
+                complete_after = _next_month(ms) + timedelta(days=REFRESH_LAG_DAYS)
+                refresh = live and not (last.get((s, f"{ms:%Y-%m}")) and last[(s, f"{ms:%Y-%m}")] >= complete_after)
                 try:
                     if download_station_month(client, s, ms, d, refresh=refresh) is not None:
                         n += 1

@@ -46,7 +46,11 @@ def select_v1(state_tables: list[pd.DataFrame], onemin: pd.DataFrame,
     return m.sort_values(["state", "station"]).reset_index(drop=True)
 
 
-PROBE_DAYS = ("2021-01-15", "2026-01-15")   # start and end of the study period
+# Start and end of the study period. 2026-01-15 lies in the held-out winter:
+# the probe only asks whether 1-minute visibility exists that day (a share of
+# non-missing minutes); no values are read or used, and nothing else about
+# the holdout is looked at.
+PROBE_DAYS = ("2021-01-15", "2026-01-15")
 
 
 def probe_onemin(client: PoliteClient, stations: list[str], days=PROBE_DAYS) -> pd.DataFrame:

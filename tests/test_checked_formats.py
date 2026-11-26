@@ -81,7 +81,7 @@ def test_metar_requests_are_chunked_under_the_400_report_limit():
             calls.append(params["ids"].count(",") + 1)
             return R("[]", payload=[])
     live.fetch_metars(C(), [f"S{i:02d}" for i in range(85)], datetime(2026, 12, 20, 14, 20, tzinfo=timezone.utc))
-    assert calls == [40, 40, 5]
+    assert calls == [15, 15, 15, 15, 15, 10]               # 15 per call since the Stage-1b audit
 
 
 def test_glsea_parse():
@@ -101,7 +101,7 @@ Year Day  Sup.  Mich.  Huron  Erie  Ont.  St.Clr
 def test_radmap_links_box_the_station():
     links = handcheck.radar_links(T("2022-03-28 18:07"), offsets_min=(0,), lat=41.2, lon=-77.0)
     assert "radmap.php" in links[0] and "ts=202203281805" in links[0]
-    assert "bbox=-78.50,39.70,-75.50,42.70" in links[0] and "layers[]=sbw" in links[0]
+    assert "bbox=-78.50,39.70,-75.50,42.70" in links[0] and "sbw" not in links[0]   # no warning layer (blind)
     assert handcheck.radar_links(T("2022-03-28 18:07"), offsets_min=(0,))[0].endswith("n0q_202203281805.png")
 
 

@@ -39,7 +39,9 @@ def station_traces(station: str, onset: pd.Timestamp, raw_dir: Path, cal, minute
 
 
 def make_panel(event, lat: float, lon: float, frames: list[bytes], traces: pd.DataFrame, out: Path,
-               offsets=OFFSETS) -> Path:
+               offsets=OFFSETS, title: str | None = None) -> Path:
+    """`title` (e.g. the blind id) replaces the default title; blind panels must
+    not show the label's class, signal count or minimum visibility."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.image as mpimg
@@ -77,8 +79,7 @@ def make_panel(event, lat: float, lon: float, frames: list[bytes], traces: pd.Da
         h1, l1 = ax1.get_legend_handles_labels()
         h2, l2 = ax2.get_legend_handles_labels()
         ax1.legend(h1 + h2, l1 + l2, loc="lower left", fontsize=8, ncol=3)
-    fig.suptitle(f"{event.station}  onset {onset:%Y-%m-%d %H:%M} UTC  min vis {event.min_vis_mi:.2f} mi  "
-                 f"signals {event.n_signals}  class {event.event_class}", fontsize=12)
+    fig.suptitle(title or f"{event.station}  onset {onset:%Y-%m-%d %H:%M} UTC", fontsize=12)
     fig.tight_layout()
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out)
@@ -88,19 +89,21 @@ def make_panel(event, lat: float, lon: float, frames: list[bytes], traces: pd.Da
 
 def build_panels(events: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, client,
                  raw_dir: Path | None = None) -> list[Path]:
-    """One panel per event (skips panels that already exist)."""
+    """One panel per event (skips panels that already exist). With a blind_id
+    column, files and titles use only the blind id."""
     cal = visibility.VisCalibration.load(asos1min.VIS_CAL_PATH)
     loc = stations.set_index("station")
     paths = []
     for ev in events.itertuples(index=False):
         onset = pd.Timestamp(ev.onset)
-        out = Path(out_dir) / f"{ev.station}_{onset:%Y%m%dT%H%M}.png"
+        blind = getattr(ev, "blind_id", None)
+        out = Path(out_dir) / (f"{blind}.png" if blind else f"{ev.station}_{onset:%Y%m%dT%H%M}.png")
         if not out.exists():
             lat, lon = float(loc.loc[ev.station, "lat"]), float(loc.loc[ev.station, "lon"])
             frames = fetch_frames(client, onset, lat, lon)
             tr = station_traces(ev.station, onset, raw_dir or config.RAW_1MIN, cal)
             if len(tr):
                 tr = tr.assign(is_snow=tr["ptype"].isin(asos1min.SNOW_CODES))
-            make_panel(ev, lat, lon, frames, tr, out)
+            make_panel(ev, lat, lon, frames, tr, out, title=f"Event {blind}" if blind else None)
         paths.append(out)
     return paths

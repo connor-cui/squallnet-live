@@ -165,16 +165,20 @@ def build_features(winter: int, days: pd.DataFrame, catalog: pd.DataFrame, stati
     days = days[days["winter"] == winter]
     nbrs = features.neighbors_table(stations)
     pts = features.group_points(hrrr_points)
-    rows = []
+    frames = []      # one compact frame per day, not one dict per row (~1.7 KB each; Stage-1b audit)
     for d in days.itertuples(index=False):
+        rows = []
         for issue in features.issue_times(pd.Timestamp(d.day)):
             of = features.obs_features_at(issue, obs_by_station)
             for s in stations["station"]:
                 r = features.build_row(s, issue, obs_by_station, pts, nbrs, obs_feats=of)
                 r.update(weight=d.weight, event_day=d.event_day, winter=winter)
                 rows.append(r)
-    df = dataset.targets(pd.DataFrame(rows), catalog, coverage=coverage)
-    return df[~df["in_event"] & df["label_ok"]].reset_index(drop=True)
+        day_df = dataset.targets(pd.DataFrame(rows), catalog, coverage=coverage)
+        frames.append(day_df[~day_df["in_event"] & day_df["label_ok"]])
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
 
 
 def features_path(winter: int) -> Path:
