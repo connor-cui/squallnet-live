@@ -37,6 +37,8 @@ The criteria say temperature above about +2 °C counts as rain or mixed. B001 an
 
 Under a strict reading, B001 and B047 become non-squalls and precision falls to 31/50. Either way G1 fails. The rule should be stated precisely (onset temperature from the 1-minute data, a fixed cutoff) before the next draw.
 
+**Geography error (found 2026-11-26 after unblinding):** I judged B059 "lake-effect, anchored on the Lake Superior shore". The station is actually FVE (Frenchville, northern Maine). The "shoreline" was the Maine–Canada border, and the blue water was the St. Lawrence. The verdict stands as recorded, because the first verdict stands. Round-2 panels now show the station's latitude and longitude.
+
 ## Candidate fixes, tested on the same 50 events (in-sample, so this is only a guide)
 
 | Rule added | G1 events kept | Precision (unsure = no) | If unsure = yes | Strict catalog kept |
@@ -59,3 +61,43 @@ All of these keep more than 200 strict events.
 ## Fallback (`docs/plan.md` section 9, Stage 1)
 
 "Tighten the label; restrict further (e.g., lake-shore and PA stations)."
+
+---
+
+# Round 2 (2026-11-26): revised label, fresh blind draw
+
+**Label version:** `a893a93f5bd70673`.
+- Synoptic now means more than 30 low-visibility minutes (was 180).
+- New class "warm": onset temperature above +2 °C, or missing.
+
+Strict events fell from 365 to 282 (train 166, calibrate 57, G2 check 59).
+
+**Draw:** seed 20261127, 50 G1 events. All 80 round-1 events were excluded. Two events were skipped because the national radar image was blank at onset (both Feb 19, 2022), as logged in `data/processed/handcheck_radar_skipped_r2.csv`. Panels are in `results/handcheck_panels_r2/`, and verdicts in `data/processed/handcheck_blind_verdicts_r2.csv`.
+
+| Criterion | Needed | Got | Pass? |
+|---|---|---|---|
+| Strict events | ≥ 200 | 282 | yes |
+| True squalls in 50 | ≥ 40 | 36 (72%) | **no** |
+
+**Not squalls (11):**
+- broad shields with short low-visibility spells of 11–28 min: B007, B024, B028, B036, B037, B047;
+- no radar echo at the station: B001, B009, B040, B041;
+- anchored lake-connected streamers: B019.
+
+**Unsure (3):** B031 (missing radar frames), B002 and B045 (quasi-stationary bands).
+
+## What separates squalls from false alarms (both rounds pooled, 88 events strict under this label)
+
+The length of the low-visibility spell doesn't separate them. How fast visibility collapses does: the minutes from the drop start (≥ 3 mi) to onset (≤ 0.5 mi).
+
+| Fall time | Judged events | Precision | Round 1 | Round 2 | Strict catalog |
+|---|---|---|---|---|---|
+| ≤ 8 min | 48 | 0.85 | 0.82 | 0.88 | 152 |
+| ≤ 10 min | 58 | 0.85 | 0.83 | 0.85 | 179 |
+| ≤ 12 min | 66 | 0.82 | 0.82 | 0.82 | 200 |
+| ≤ 15 min | 70 | 0.80 | 0.81 | 0.79 | 216 |
+| any (≤ 30) | 88 | 0.73 | | | 282 |
+
+With fall time ≤ 10 min and synoptic relaxed to 60 min, there are 192 strict events at 0.85 (in-sample).
+
+These are in-sample numbers, so a fresh blind round would be needed to confirm any rule. The two G1 criteria pull against each other: a fast-fall rule strict enough to reach about 85% precision leaves fewer than 200 events in the current 11-state region.

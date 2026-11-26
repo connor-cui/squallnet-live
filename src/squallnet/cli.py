@@ -201,6 +201,8 @@ def cmd_handcheck_blind(a):
     versions = cat["label_version"].unique()
     if len(versions) != 1:
         raise SystemExit(f"catalog mixes label versions {list(versions)}")
+    if a.round > 1:  # AI-assisted (Claude), 2026-11-26: fresh draw for a revised label
+        return _handcheck_blind_round(a, cat, versions)
     bp = config.PROCESSED / "handcheck_blind.csv"
     if bp.exists() and set(pd.read_csv(bp)["label_version"]) == set(versions):
         print(f"{bp} already drawn for this label version; reusing it"); return
@@ -213,15 +215,52 @@ def cmd_handcheck_blind(a):
     print(f"blind queue: {len(b)} events ({len(g1)} G1, {len(side)} side) -> {bp}")
 
 
+def _handcheck_blind_round(a, cat, versions):
+    """Round k >= 2: G1 events only, excluding every event judged in earlier
+    rounds, skipping events with no radar at onset. Never overwrites a round."""
+    from .handcheck import make_blind, make_queue_checked, radar_available, round_paths
+    from .netclient import PoliteClient
+    paths = round_paths(a.round)
+    if paths["blind"].exists():
+        print(f"{paths['blind']} already drawn; reusing it"); return
+    earlier = [pd.read_csv(round_paths(k)["blind"]) for k in range(1, a.round)
+               if round_paths(k)["blind"].exists()]
+    exclude = pd.concat(earlier, ignore_index=True) if earlier else None
+    client = PoliteClient(pause_s=2.5)
+    q, skipped = make_queue_checked(cat, a.n, a.seed, exclude, lambda t: radar_available(client, t))
+    q.to_csv(paths["queue"], index=False)
+    skipped.to_csv(paths["skipped"], index=False)
+    b = make_blind(q, None, a.seed + 2)
+    b.to_csv(paths["blind"], index=False)
+    print(f"round {a.round}: {len(b)} G1 events (excluded {0 if exclude is None else len(exclude)} judged earlier, "
+          f"skipped {len(skipped)} with no radar) -> {paths['blind']}")
+
+
 def cmd_handcheck_panels(a):
+    from .handcheck import round_paths
     from .netclient import PoliteClient
     from .panels import build_panels
-    b = pd.read_csv(config.PROCESSED / "handcheck_blind.csv")
+    paths = round_paths(a.round)
+    b = pd.read_csv(paths["blind"])
     if a.first:
         b = b.head(a.first)
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
-    paths = build_panels(b, st, config.RESULTS / "handcheck_panels", PoliteClient(pause_s=2.5))
-    print(f"{len(paths)} panels in {config.RESULTS / 'handcheck_panels'}")
+    out = build_panels(b, st, paths["panels"], PoliteClient(pause_s=2.5))
+    print(f"{len(out)} panels in {paths['panels']}")
+
+
+def cmd_handcheck_results(a):
+    """Unblinded G1 result for one round (run only after every verdict is in)."""
+    from .handcheck import blind_results, round_paths
+    paths = round_paths(a.round)
+    b, v = pd.read_csv(paths["blind"]), pd.read_csv(paths["verdicts"])
+    if set(b["blind_id"]) - set(v["blind_id"]):
+        raise SystemExit("not every blind id has a verdict yet; finish judging before unblinding")
+    rep = blind_results(b, v)
+    rep["label_versions"] = sorted(b["label_version"].unique())
+    rep["G1_precision_ok"] = rep["g1"]["queue_positions"] >= 50 and rep["g1"]["true_squalls"] >= 40
+    rep["run_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    print(json.dumps(rep, indent=2, default=str))
 
 
 def cmd_lake_tasks(a):
@@ -481,9 +520,13 @@ def main(argv=None):
     p = sub.add_parser("handcheck-blind"); p.add_argument("--seed", type=int, required=True)
     p.add_argument("--n", type=int, default=150, help="G1 queue size (G1 uses the first 50)")
     p.add_argument("--side", type=int, default=20, help="events per near-miss group")
+    p.add_argument("--round", type=int, default=1, help="2+ = fresh G1 draw for a revised label")
     p.set_defaults(f=cmd_handcheck_blind)
     p = sub.add_parser("handcheck-panels"); p.add_argument("--first", type=int, help="only the first N blind ids")
+    p.add_argument("--round", type=int, default=1)
     p.set_defaults(f=cmd_handcheck_panels)
+    p = sub.add_parser("handcheck-results"); p.add_argument("--round", type=int, default=1)
+    p.set_defaults(f=cmd_handcheck_results)
     # ---- Stage 2 ----
     p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_tasks)
     p = sub.add_parser("lake-final"); p.add_argument("--holdout", **hold)

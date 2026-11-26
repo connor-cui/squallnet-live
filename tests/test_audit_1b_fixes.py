@@ -112,7 +112,10 @@ def test_blind_panels_use_only_the_blind_id(tmp_path, monkeypatch):
                        "event_class": ["squall"], "n_signals": [3], "min_vis_mi": [0.2]})
     st = pd.DataFrame({"station": ["AAA"], "lat": [42.0], "lon": [-80.0]})
     panels.build_panels(ev, st, tmp_path, client=None)
-    assert seen["title"] == "Event B007" and Path(seen["out"]).name == "B007.png"
+    # 2026-11-26: the title also gives the station's location (not label information).
+    assert seen["title"].startswith("Event B007") and Path(seen["out"]).name == "B007.png"
+    for leak in ("AAA", "squall", "signal", "0.2", "2022"):
+        assert leak not in seen["title"]
 
 
 # ---- live METAR cap, live-month refresh ---------------------------------------

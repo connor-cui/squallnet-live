@@ -70,7 +70,10 @@ class LabelParams:
     # CHOICE: the low spell ends at the first 5 consecutive minutes above
     # synoptic_vis; missing minutes neither extend nor end it.
     synoptic_vis_mi: float = 1.0
-    synoptic_min: int = 180
+    # Revised 2026-11-26 after the first G1 hand checks (180 -> 30): 6 of the
+    # 12 false alarms were broad snow shields with 27-63 low minutes, while 31
+    # of 33 true squalls had <= 30 (results/g1_report.md).
+    synoptic_min: int = 30
     synoptic_end_persist_min: int = 5
     # CHOICE: lake-effect if at least half the minutes in [onset, onset + 30]
     # with wind data have a direction in the station's lake sector (the wind
@@ -83,6 +86,11 @@ class LabelParams:
     # for visibility and ptype, AND >= 80% ptype present in the prior-snow
     # window itself; the whole window must lie inside the loaded data.
     min_coverage: float = 0.8
+    # Added 2026-11-26 after the first G1 hand checks: an onset temperature
+    # (mean over onset +/- 5 min) above warm_onset_c, or missing, risks rain or
+    # mixed precipitation, so the event is class "warm", not strict. Matches the
+    # +2 C rain/mixed rule in docs/handcheck_criteria.md.
+    warm_onset_c: float = 2.0
     # Sub-freezing test for warning eligibility (plan section 7).
     freezing_c: float = 0.0
 
@@ -98,7 +106,7 @@ EVENT_COLUMNS = [
     "station", "drop_start", "onset", "end", "min_vis_mi", "temp_drop_c",
     "peak_gust_kt", "gust_rise_kt", "gust_source", "pres_jump_hpa", "n_signals",
     "recovered", "low_vis_minutes", "synoptic", "lake_effect", "lake_wind_fraction",
-    "onset_tmpc", "prior_unknown_precip", "event_class", "strict",
+    "onset_tmpc", "warm", "prior_unknown_precip", "event_class", "strict",
     "warning_eligible", "label_params",
 ]
 
@@ -139,6 +147,11 @@ def _first_persistent(mask: np.ndarray, k: int) -> int | None:
         if run >= k:
             return i - k + 1
     return None
+
+
+def is_warm(onset_tmpc: float, p: LabelParams) -> bool:
+    """Too warm (or temperature unknown) to trust a snow squall."""
+    return bool(np.isnan(onset_tmpc) or onset_tmpc > p.warm_onset_c)
 
 
 def in_sector(direction_deg: float, sector: list[tuple[float, float]] | None) -> bool:
@@ -273,11 +286,14 @@ def label_station(df: pd.DataFrame, station: str, p: LabelParams = LabelParams()
         t0 = df["tmpc"].loc[onset - 5 * m: onset + 5 * m]
         onset_t = float(t0.mean()) if t0.notna().any() else np.nan
 
-        strict = (n_sig >= p.min_signals) and recovered and not synoptic and not lake
+        warm = is_warm(onset_t, p)
+        strict = (n_sig >= p.min_signals) and recovered and not synoptic and not lake and not warm
         if lake:
             cls = "lake_effect"
         elif synoptic:
             cls = "synoptic"
+        elif warm:
+            cls = "warm"
         elif strict:
             cls = "squall"
         else:
@@ -289,7 +305,7 @@ def label_station(df: pd.DataFrame, station: str, p: LabelParams = LabelParams()
             min_vis_mi=min_vis, temp_drop_c=tdrop, peak_gust_kt=peak,
             gust_rise_kt=rise, gust_source=src, pres_jump_hpa=pjump, n_signals=n_sig,
             recovered=recovered, low_vis_minutes=low_minutes, synoptic=synoptic,
-            lake_effect=lake, lake_wind_fraction=lake_frac, onset_tmpc=onset_t,
+            lake_effect=lake, lake_wind_fraction=lake_frac, onset_tmpc=onset_t, warm=warm,
             prior_unknown_precip=prior_unknown, event_class=cls,
             strict=bool(strict), warning_eligible=bool(eligible),
             label_params=p.digest()))

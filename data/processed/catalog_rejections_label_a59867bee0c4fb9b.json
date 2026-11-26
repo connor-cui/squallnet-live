@@ -1,0 +1,12 @@
+{
+  "candidates": 21050,
+  "prior_snow": 3509,
+  "no_snow_at_onset": 7987,
+  "not_persistent": 7113,
+  "accepted": 1047,
+  "decluster": 531,
+  "coverage": 665,
+  "gap": 170,
+  "prior_ptype_missing": 16,
+  "outside_data": 12
+}

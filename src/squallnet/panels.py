@@ -104,6 +104,9 @@ def build_panels(events: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, cl
             tr = station_traces(ev.station, onset, raw_dir or config.RAW_1MIN, cal)
             if len(tr):
                 tr = tr.assign(is_snow=tr["ptype"].isin(asos1min.SNOW_CODES))
-            make_panel(ev, lat, lon, frames, tr, out, title=f"Event {blind}" if blind else None)
+            # Location added 2026-11-26 (round 1 misread a Maine panel as Lake
+            # Superior). Location is not label information.
+            where = f"   (station at {lat:.2f}N, {abs(lon):.2f}W; box +/-1 deg)"
+            make_panel(ev, lat, lon, frames, tr, out, title=f"Event {blind}{where}" if blind else None)
         paths.append(out)
     return paths

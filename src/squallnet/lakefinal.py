@@ -32,11 +32,15 @@ def apply_final_rule(catalog: pd.DataFrame, t850_c: pd.Series, lake_sfc_c: pd.Se
     c["lake_minus_850_c"] = dt
     c["lake_effect_final"] = final
     c["lake_rule_unknown"] = prov & ~known
+    # Warm rule added 2026-11-26 (see LabelParams.warm_onset_c).
+    t0 = c["onset_tmpc"].to_numpy(float)
+    warm = np.isnan(t0) | (t0 > p.warm_onset_c)
+    c["warm"] = warm
     strict = (c["n_signals"] >= p.min_signals) & c["recovered"].astype(bool) \
-        & ~c["synoptic"].astype(bool) & ~final
+        & ~c["synoptic"].astype(bool) & ~final & ~warm
     c["strict"] = strict.astype(bool)
     c["warning_eligible"] = ~final & c["recovered"].astype(bool) & (c["onset_tmpc"] <= p.freezing_c)
     cls = np.where(final, "lake_effect", np.where(c["synoptic"].astype(bool), "synoptic",
-                                                  np.where(strict, "squall", "other")))
+                   np.where(warm, "warm", np.where(strict, "squall", "other"))))
     c["event_class"] = cls
     return c

@@ -225,6 +225,69 @@ def record_blind_verdict(blind: pd.DataFrame, verdicts_path: Path, blind_id: str
         verdicts_path, mode="a", header=not Path(verdicts_path).exists(), index=False)
 
 
+# ---------- later rounds (added 2026-11-26 after G1 round 1 failed) -----------
+# AI-assisted (Claude), 2026-11-26, see ai_log.md
+# A revised label is re-checked on a FRESH blind draw: events judged in any
+# earlier round are excluded (they were seen while revising the label). Events
+# whose national radar composite is blank at onset are skipped BEFORE judging
+# and logged: a blank CONUS composite in winter means missing data (round 1:
+# 4 of 50 events on 2022-02-19), so the panel can't be judged. The skip depends
+# only on radar availability, never on the label or a verdict.
+def round_paths(k: int) -> dict:
+    sfx = "" if k == 1 else f"_r{k}"
+    return {"blind": config.PROCESSED / f"handcheck_blind{sfx}.csv",
+            "queue": config.PROCESSED / f"handcheck_queue{sfx}.csv",
+            "verdicts": config.PROCESSED / f"handcheck_blind_verdicts{sfx}.csv",
+            "skipped": config.PROCESSED / f"handcheck_radar_skipped{sfx}.csv",
+            "panels": config.RESULTS / ("handcheck_panels" if k == 1 else f"handcheck_panels{sfx}")}
+
+
+def composite_has_echo(png: bytes) -> bool:
+    """False for a blank (all-background) national composite image."""
+    import io as _io
+
+    import matplotlib.image as mpimg
+    try:
+        img = mpimg.imread(_io.BytesIO(png), format="png")
+    except Exception:  # noqa: BLE001  (not a PNG, e.g. an error page)
+        return False
+    rgb = img[..., :3]
+    if img.shape[-1] == 4:
+        rgb = rgb[img[..., 3] > 0]
+    return bool(rgb.size) and bool((rgb.reshape(-1, 3).max(axis=1) > 0).any())
+
+
+def radar_available(client, onset: pd.Timestamp) -> bool:
+    t = pd.Timestamp(onset).floor("5min")
+    try:
+        r = client.get(RADAR_IMG.format(y=t, t=t))
+    except Exception:  # noqa: BLE001  (404 or network failure: no radar)
+        return False
+    return composite_has_echo(r.content)
+
+
+def make_queue_checked(catalog: pd.DataFrame, n: int, seed: int, exclude: pd.DataFrame | None,
+                       has_radar) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Seeded order over all eligible events; drop excluded (station, onset)
+    pairs; keep the first n whose radar is available. Returns (queue, skipped)."""
+    s = sample_events(catalog, len(catalog), seed)
+    if exclude is not None and len(exclude):
+        ex = set(zip(exclude["station"], pd.to_datetime(exclude["onset"], utc=True)))
+        s = s[[(a, b) not in ex for a, b in zip(s["station"], s["onset"])]].reset_index(drop=True)
+    keep, skipped = [], []
+    for i, ev in enumerate(s.itertuples(index=False)):
+        if len(keep) >= n:
+            break
+        (keep if has_radar(ev.onset) else skipped).append(i)
+    k = s.iloc[keep].reset_index(drop=True)
+    q = pd.DataFrame({"queue_order": np.arange(1, len(k) + 1), "station": k["station"],
+                      "onset": k["onset"].map(lambda t: t.isoformat()), "event_class": k["event_class"],
+                      "label_version": k["label_version"], "sample_seed": seed})
+    sk = s.iloc[skipped][["station", "onset"]].assign(onset=lambda d: d["onset"].map(lambda t: t.isoformat()),
+                                                      reason="radar composite blank or missing at onset")
+    return q[QUEUE_COLUMNS], sk.reset_index(drop=True)
+
+
 def unblind(blind: pd.DataFrame, verdicts: pd.DataFrame) -> pd.DataFrame:
     return blind.merge(verdicts.drop_duplicates("blind_id", keep="first"), on="blind_id", how="left")
 

@@ -28,3 +28,13 @@ Written 2026-11-25, before any hand-check verdicts. Each event is judged from it
 Unsure counts as **not** a squall in precision (`handcheck.precision_first`).
 
 Gate G1: at least 40 of the first 50 queue positions judged "squall".
+
+## Round 2 (written 2026-11-26, before any round-2 verdicts)
+
+Round 1 failed G1 (33/50; `results/g1_report.md`). The label was revised: synoptic after more than 30 low-visibility minutes (was 180), and class "warm" when the onset temperature is above +2 °C or missing. Round 2 re-checks it:
+
+- **Fresh draw:** G1 events only (no side samples), seed 20261127. Every event judged in round 1 is excluded.
+- **Missing radar:** before judging, the national composite at onset is fetched. If it is blank or missing (a data outage), the event is skipped and logged in `handcheck_radar_skipped_r2.csv`. The skip depends only on radar availability, never on the label or a verdict.
+- **Location:** panel titles now give the station's latitude and longitude. Round 1 misread a northern-Maine panel (B059) as Lake Superior. The B059 verdict stands as recorded, since the first verdict stands.
+- **Temperature, made precise:** "rain or mixed" means the orange temperature trace is above +2 °C at onset (the red line). A clear rain report counts too. Panel judgment is not otherwise loosened.
+- Everything else above is unchanged. Files: `handcheck_blind_r2.csv`, `handcheck_blind_verdicts_r2.csv`, `results/handcheck_panels_r2/`.

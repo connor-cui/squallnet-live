@@ -18,7 +18,7 @@ def base_frame(hours: float = 8, start="2022-01-15 12:00", vis=10.0, tmpc=-3.0,
     }, index=idx)
 
 
-def add_squall(df: pd.DataFrame, at: str, drop_min=8, low_min=40, low_vis=0.25,
+def add_squall(df: pd.DataFrame, at: str, drop_min=8, low_min=20, low_vis=0.25,
                temp_drop=2.5, gust=32.0, pres_jump=0.9, snow_min=50,
                snow=True) -> pd.DataFrame:
     """Insert a squall: fast vis drop starting at `at`, signals, recovery."""
