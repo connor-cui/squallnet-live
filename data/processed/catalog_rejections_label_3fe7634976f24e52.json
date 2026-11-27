@@ -1,0 +1,13 @@
+{
+  "candidates": 24622,
+  "slow_fall": 17879,
+  "no_snow_at_onset": 2283,
+  "not_persistent": 2178,
+  "accepted": 500,
+  "prior_snow": 1163,
+  "coverage": 277,
+  "decluster": 259,
+  "gap": 72,
+  "prior_ptype_missing": 7,
+  "outside_data": 4
+}
