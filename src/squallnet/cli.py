@@ -433,6 +433,24 @@ def cmd_hrrr_extract(a):
     print(json.dumps(r))
 
 
+def cmd_colab_bundle(a):
+    """Zip for the Colab HRRR run. AI-assisted (Claude), 2026-11-27, see ai_log.md."""
+    from .colab import make_bundle
+    base = "data/holdout_2025_26" if a.holdout else "data/processed"
+    out = Path(a.out)
+    names = make_bundle(config.ROOT, out, [f"{base}/{t}" for t in a.tasks])
+    print(f"{len(names)} files -> {out} ({out.stat().st_size / 1e6:.1f} MB). Upload it to Google Drive "
+          "(My Drive), then run notebooks/hrrr_extract.ipynb on Colab.")
+
+
+def cmd_hrrr_import(a):
+    """Bring the Colab result zips into the project. AI-assisted (Claude), 2026-11-27."""
+    from .colab import import_results
+    zips = sorted(p for z in a.zips for p in (Path(z).glob("part_*.zip") if Path(z).is_dir() else [Path(z)]))
+    n = import_results(zips, _hrrr_dir(a))
+    print(f"{n} new result files from {len(zips)} zips -> {_hrrr_dir(a)}")
+
+
 def cmd_metar(a):
     from .download import download_metar_winter
     from .netclient import PoliteClient
@@ -671,6 +689,13 @@ def main(argv=None):
     p.add_argument("--tasks", default="hrrr_tasks.csv", help="task file name in data/processed (or holdout folder)")
     p.add_argument("--workers", type=int, default=6); p.add_argument("--minutes", type=float)
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_extract)
+    p = sub.add_parser("colab-bundle", help="zip code + task files for the Colab HRRR run")
+    p.add_argument("--tasks", nargs="+", default=["hrrr_tasks.csv"])
+    p.add_argument("--out", default=str(config.INTERIM / "colab" / "squallnet_colab.zip"))
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_colab_bundle)
+    p = sub.add_parser("hrrr-import", help="extract Colab result zips into the HRRR points folder")
+    p.add_argument("--zips", nargs="+", required=True, help="part_*.zip files or the folder holding them")
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_import)
     p = sub.add_parser("metar-download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_metar)
     p = sub.add_parser("build-features"); p.add_argument("--winter", type=int)

@@ -58,12 +58,16 @@ Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `r
 ## Stage 2 commands (Connor runs these, after Gate G1)
 
 ```powershell
-& $py -m squallnet.cli lake-tasks                                     # HRRR needed at provisional lake-effect onsets
-# ...run notebooks/hrrr_extract.ipynb on Colab with TASKS_FILE = 'lake_hrrr_tasks.csv'...
-& $py -m squallnet.cli lake-final --lake-temps <lake_temps.csv>       # -> catalog_final.parquet; FREEZE the label here
+& $py -m squallnet.cli lake-tasks                                     # HRRR needed at provisional lake-effect onsets (+ lake points)
+& $py -m squallnet.cli hrrr-extract --tasks lake_hrrr_tasks.csv --workers 2   # small (4 fields per file): runs fine locally
+& $py -m squallnet.cli lake-temps-hrrr                                # lake surface temperature per cycle (GLSEA unreachable)
+& $py -m squallnet.cli lake-final --lake-temps data/processed/lake_temps_hrrr.csv   # -> catalog_final.parquet; FREEZE the label here
 & $py -m squallnet.cli sample-days --seed <your seed>                 # event days (final label) + 40 other days per winter
 & $py -m squallnet.cli hrrr-tasks                                     # -> data/processed/hrrr_tasks.csv
-# ...run the notebook again with TASKS_FILE = 'hrrr_tasks.csv', copy data/raw/hrrr_points/ back...
+& $py -m squallnet.cli colab-bundle                                   # -> data/interim/colab/squallnet_colab.zip
+# ...upload the zip to My Drive, run notebooks/hrrr_extract.ipynb on Colab (Run all; again until "left: 0"),
+#    then download My Drive/squallnet_hrrr_out/ ...
+& $py -m squallnet.cli hrrr-import --zips <downloaded squallnet_hrrr_out folder>
 & $py -m squallnet.cli metar-download --winters 2020 2021 2022 2023 2024
 & $py -m squallnet.cli build-features --winter 2020                   # repeat for 2021 2022 2023 2024
 & $py -m squallnet.cli train --seed 0                                 # -> models/v1_<time>/
@@ -71,13 +75,11 @@ Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `r
 & $py -m squallnet.cli g2-report --model-dir models/v1_<time> --attempt 1
 ```
 
-Make `<lake_temps.csv>` from GLERL GLSEA daily lake-average files with `lake-temps --files <.dat files> --out data/processed/lake_temps.csv --product GLSEA3`. Use one product version for every winter.
-
-`<lake_temps.csv>` has columns `date, lake, temp_c` (daily lake-mean surface temperature, e.g. from NOAA GLERL GLSEA; access UNVERIFIED). Write its source in `notebook.md`.
+The lake surface temperature comes from HRRR's own `TMP:surface` at points inside each lake, because GLERL's GLSEA server refused connections (2026-11-27; `results/stage2_lake_final.md`). If GLSEA becomes reachable, `lake-temps --files <.dat files> --out data/processed/lake_temps.csv --product GLSEA3` makes a daily table (`date, lake, temp_c`) that `lake-final` also accepts, for a comparison.
 
 Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previous hour (75-minute availability margin, from the audit's measured posting times). The 2020–21 day sample starts on 2020-12-03, the first full day of HRRR v4; the catalog itself still covers November 2020.
 
-**HRRR extraction cost (estimate, UNVERIFIED throughput).** Each hourly issue needs 4 forecast hours, so 96 files per day at ~25–30 MB of selected fields each, or ~2.7 GB per sampled day. Five winters × (~50 event days + 40 sampled days) ≈ 450 days ≈ 1.2 TB fetched on Colab, and ~43,000 files to decode. That's likely several 10-hour Colab sessions. Ways to cut it, which are your decisions: fewer non-event days (`--n-nonevent`), forecast hours 1–3 instead of 1–4, or only event-season months.
+**HRRR extraction cost.** Each hourly issue needs 4 forecast hours, so 96 files per day at about 27 MB of selected fields each. The frozen day sample (84 event days + 200 others) is 27,264 files, about 744 GB fetched. On this laptop that is about a day of downloading (measured 3 files in 12 s); on Colab it should be a few hours over 1–3 sessions (Colab throughput UNVERIFIED). The results are the same either way: Colab runs the same `hrrr-extract` command.
 
 ## Stage 3 commands (Connor runs these, after Gate G2)
 
