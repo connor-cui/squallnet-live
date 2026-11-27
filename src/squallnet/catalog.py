@@ -5,7 +5,8 @@ Run (Connor):  python -m squallnet.cli catalog --winters 2020 2021 2022 2023 202
                python -m squallnet.cli g1-report
 
 Every catalog row carries `label_version`: a hash of everything the label
-depends on (LabelParams, the label code, the visibility calibration and the
+depends on (LabelParams, the label code, the 1-minute parsing and visibility
+code, the lake-sector code, label_winter, the visibility calibration and the
 lake-sector table). That is the hash to record when the label is frozen.
 """
 from __future__ import annotations
@@ -30,6 +31,10 @@ def label_version(p: LabelParams, cal_path: Path | None = None,
     h = hashlib.sha256()
     h.update(p.to_json().encode())
     h.update(inspect.getsource(label_mod).encode())
+    # Added 2026-11-26 (Stage-1 audit): parsing and conversion code also shape the label.
+    from . import visibility
+    for src in (asos1min, visibility, lakes, label_winter):
+        h.update(inspect.getsource(src).encode())
     cal_path = Path(cal_path) if cal_path else asos1min.VIS_CAL_PATH
     h.update(cal_path.read_bytes() if cal_path.exists() else b"no-calibration")
     if sector_table is not None:

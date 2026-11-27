@@ -24,8 +24,10 @@ LIVE_LOG = ROOT / "live" / "log"
 RESULTS = ROOT / "results"
 SCRATCH = Path(r"D:\claude\scratch")
 
-# v1 region (plan section 4). Lake-shore WI, IN, IL come later.
-V1_STATES = ["NY", "PA", "OH", "MI", "NJ", "VT", "NH", "ME", "MA", "CT", "RI"]
+# v1 region (plan section 4). WI, IN, IL added 2026-11-26 (pulled forward from
+# the national extension) after the G1 hand checks: the fast-fall label rule
+# needs more stations to keep >= 200 strict events (results/g1_report.md).
+V1_STATES = ["NY", "PA", "OH", "MI", "NJ", "VT", "NH", "ME", "MA", "CT", "RI", "WI", "IN", "IL"]
 
 # A winter runs Nov 1 to Mar 31 and is named by its start year: 2020 = "2020-21".
 WINTER_START_MONTH = 11

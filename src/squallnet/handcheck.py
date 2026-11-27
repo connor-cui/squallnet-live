@@ -257,23 +257,63 @@ def composite_has_echo(png: bytes) -> bool:
     return bool(rgb.size) and bool((rgb.reshape(-1, 3).max(axis=1) > 0).any())
 
 
-def radar_available(client, onset: pd.Timestamp) -> bool:
-    t = pd.Timestamp(onset).floor("5min")
-    try:
-        r = client.get(RADAR_IMG.format(y=t, t=t))
-    except Exception:  # noqa: BLE001  (404 or network failure: no radar)
-        return False
-    return composite_has_echo(r.content)
+def radar_available(client, onset: pd.Timestamp, offsets=(-30, -15, 0, 15, 30)) -> bool:
+    """True if the national composite has echo at EVERY panel time (revised
+    2026-11-26, Stage-1 audit: round 2 checked onset only, and B031 then had
+    blank -30/-15 frames). A missing file (404) counts as no radar; any other
+    failure raises, so a network hiccup can't silently change the draw."""
+    import requests
+    for off in offsets:
+        t = (pd.Timestamp(onset) + pd.Timedelta(minutes=off)).floor("5min")
+        try:
+            r = client.get(RADAR_IMG.format(y=t, t=t))
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                return False
+            raise
+        if not composite_has_echo(r.content):
+            return False
+    return True
+
+
+def _storm_excluded(s: pd.DataFrame, exclude: pd.DataFrame, coords: dict | None,
+                    hours: float, km: float) -> np.ndarray:
+    """True where an event lies within +/- hours AND km of any excluded event
+    (same storm; Stage-1 audit 2026-11-26). Without coordinates, time only."""
+    ex_t = pd.to_datetime(exclude["onset"], utc=True).dt.tz_convert(None).to_numpy("datetime64[m]")
+    ex_st = exclude["station"].to_numpy()
+    out = np.zeros(len(s), dtype=bool)
+    for i, (st, on) in enumerate(zip(s["station"], pd.to_datetime(s["onset"], utc=True))):
+        on64 = np.datetime64(on.tz_convert(None).to_datetime64(), "m")
+        near_t = np.abs(ex_t - on64) <= np.timedelta64(int(hours * 60), "m")
+        if not near_t.any():
+            continue
+        if coords is None or st not in coords:
+            out[i] = True
+            continue
+        la, lo = coords[st]
+        for other in ex_st[near_t]:
+            if other not in coords:
+                out[i] = True
+                break
+            la2, lo2 = coords[other]
+            d = 6371.0 * 2 * np.arcsin(np.sqrt(np.sin(np.radians(la2 - la) / 2) ** 2 + np.cos(np.radians(la))
+                                               * np.cos(np.radians(la2)) * np.sin(np.radians(lo2 - lo) / 2) ** 2))
+            if d <= km:
+                out[i] = True
+                break
+    return out
 
 
 def make_queue_checked(catalog: pd.DataFrame, n: int, seed: int, exclude: pd.DataFrame | None,
-                       has_radar) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Seeded order over all eligible events; drop excluded (station, onset)
-    pairs; keep the first n whose radar is available. Returns (queue, skipped)."""
+                       has_radar, coords: dict | None = None, storm_hours: float = 3.0,
+                       storm_km: float = 500.0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Seeded order over all eligible events; drop events from storms judged
+    in earlier rounds (any judged onset within storm_hours and storm_km); keep
+    the first n whose radar is available. Returns (queue, skipped)."""
     s = sample_events(catalog, len(catalog), seed)
     if exclude is not None and len(exclude):
-        ex = set(zip(exclude["station"], pd.to_datetime(exclude["onset"], utc=True)))
-        s = s[[(a, b) not in ex for a, b in zip(s["station"], s["onset"])]].reset_index(drop=True)
+        s = s[~_storm_excluded(s, exclude, coords, storm_hours, storm_km)].reset_index(drop=True)
     keep, skipped = [], []
     for i, ev in enumerate(s.itertuples(index=False)):
         if len(keep) >= n:

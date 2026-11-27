@@ -28,6 +28,13 @@ class LabelParams:
     hi_vis_mi: float = 3.0
     lo_vis_mi: float = 0.5
     drop_window_min: int = 30
+    # Added 2026-11-26 after G1 rounds 1-2: a squall is a SUDDEN whiteout. The
+    # fall time = onset - drop start, where the drop start is the top of the
+    # fall (last minute at the highest visibility in the drop_window_min before
+    # onset), must be <= max_fall_min. Pooled over 88 judged events, falls of
+    # <= 10 min were real squalls 85% of the time vs 73% overall
+    # (results/g1_report.md). This is the quantity that analysis measured.
+    max_fall_min: int = 10
     # CHOICE: "clear before" must persist, not be a one-minute spike: at least
     # hi_persist_count of the hi_persist_min minutes ending at the drop start
     # have vis >= hi_vis.
@@ -42,7 +49,7 @@ class LabelParams:
     snow_at_onset_window_min: int = 10
     # CHOICE: "no snow in the prior 60 min" = no snow in the 60 min before the
     # DROP START, where the drop start is the last minute at the highest
-    # visibility in the 30 min before onset (the top of the fall). Snow that
+    # visibility in the drop_window_min before onset (the top of the fall). Snow that
     # starts once visibility begins falling belongs to the squall.
     no_prior_snow_min: int = 60
     # 2-of-3 supporting signals.
@@ -70,10 +77,10 @@ class LabelParams:
     # CHOICE: the low spell ends at the first 5 consecutive minutes above
     # synoptic_vis; missing minutes neither extend nor end it.
     synoptic_vis_mi: float = 1.0
-    # Revised 2026-11-26 after the first G1 hand checks (180 -> 30): 6 of the
-    # 12 false alarms were broad snow shields with 27-63 low minutes, while 31
-    # of 33 true squalls had <= 30 (results/g1_report.md).
-    synoptic_min: int = 30
+    # Revised 2026-11-26: 180 -> 30 after G1 round 1, then 30 -> 60 with the
+    # fast-fall rule after round 2 (fast-fall events with 31-60 low minutes
+    # were real squalls as often as shorter ones; results/g1_report.md).
+    synoptic_min: int = 60
     synoptic_end_persist_min: int = 5
     # CHOICE: lake-effect if at least half the minutes in [onset, onset + 30]
     # with wind data have a direction in the station's lake sector (the wind
@@ -110,7 +117,7 @@ EVENT_COLUMNS = [
     "warning_eligible", "label_params",
 ]
 
-REJECT_REASONS = ("decluster", "outside_data", "gap", "coverage", "not_persistent",
+REJECT_REASONS = ("decluster", "slow_fall", "outside_data", "gap", "coverage", "not_persistent",
                   "no_snow_at_onset", "prior_snow", "prior_ptype_missing")
 
 
@@ -220,6 +227,9 @@ def label_station(df: pd.DataFrame, station: str, p: LabelParams = LabelParams()
         if last_onset is not None and onset - last_onset < pd.Timedelta(minutes=p.decluster_min):
             stats["decluster"] += 1
             continue
+        if onset - drop_start > p.max_fall_min * m:
+            stats["slow_fall"] += 1
+            continue
         pre0 = drop_start - p.no_prior_snow_min * m
         if pre0 < first or onset + p.recover_window_min * m > last:
             stats["outside_data"] += 1
@@ -275,9 +285,11 @@ def label_station(df: pd.DataFrame, station: str, p: LabelParams = LabelParams()
         end = after.index[k] if recovered else pd.NaT
         min_vis = float(vis.loc[onset: (end if recovered else onset + p.recover_window_min * m)].min())
 
-        spell = vis.loc[onset: onset + 360 * m]
+        # Low minutes = OBSERVED minutes before the spell ends (fixed 2026-11-26,
+        # Stage-1 audit: missing minutes used to lengthen the spell).
+        spell = vis.loc[onset: onset + 360 * m].dropna()
         k2 = _first_persistent((spell > p.synoptic_vis_mi).to_numpy(), p.synoptic_end_persist_min)
-        low_minutes = int((spell.index[k2] - onset) / m) if k2 is not None else 361
+        low_minutes = int(k2) if k2 is not None else 361
         synoptic = low_minutes > p.synoptic_min
 
         lw = df.loc[onset: onset + p.lake_window_min * m, "drct"].dropna()

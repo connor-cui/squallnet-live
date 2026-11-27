@@ -28,7 +28,7 @@ def test_true_squall_is_strict():
     assert r.drop_start == T("2022-01-15 14:00") and r.onset == T("2022-01-15 14:08")
 
 
-# --- the 30-minute onset rule, tested on find_onsets directly -------------
+# --- the onset rule (3 mi -> 0.5 mi within the 30-min window), on find_onsets ---
 def test_slow_fall_from_3mi_is_not_an_onset():
     df = base_frame()
     t = df.index
@@ -40,7 +40,8 @@ def test_slow_fall_from_3mi_is_not_an_onset():
     df["vis_mi"] = v
     assert find_onsets(df, LabelParams()) == []
     # same series with a 2 mi bar: 2.0 -> 0.5 mi takes 24 min (< 30), so onset
-    assert find_onsets(df, LabelParams(hi_vis_mi=2.0)) != []
+    # (the separate max_fall_min rule is applied later, in label_station)
+    assert find_onsets(df, LabelParams(hi_vis_mi=2.0, drop_window_min=30)) != []
 
 
 def test_drop_slower_than_window_is_not_an_onset():
@@ -117,10 +118,11 @@ def test_unknown_precip_before_is_recorded_not_blocking():
 def test_gap_before_onset_rejects():
     df = add_squall(base_frame(), "2022-01-15 14:00", drop_min=12)
     df.loc[T("2022-01-15 14:01"):T("2022-01-15 14:10"), "vis_mi"] = np.nan  # 10-min hole
-    ev, st = run(df)
+    ev, st = run(df, LabelParams(max_fall_min=30))  # isolate the gap rule
     assert len(ev) == 0 and st["gap"] >= 1
-    ev2, _ = run(df, LabelParams(max_gap_min=15))
+    ev2, _ = run(df, LabelParams(max_gap_min=15, max_fall_min=30))
     assert len(ev2) == 1
+    assert len(run(df)[0]) == 0
 
 
 def test_gap_hiding_slow_fall_is_not_sudden():
@@ -130,8 +132,9 @@ def test_gap_hiding_slow_fall_is_not_sudden():
     df.loc[T("2022-01-15 14:00"):T("2022-01-15 14:24"), "vis_mi"] = np.nan
     df.loc[T("2022-01-15 14:25"):, "vis_mi"] = 0.3
     df.loc[: T("2022-01-15 13:59"), "is_snow"] = False
-    ev, st = run(df)
+    ev, st = run(df, LabelParams(max_fall_min=30))  # isolate the gap rule
     assert len(ev) == 0 and st["gap"] == 1
+    assert len(run(df)[0]) == 0
 
 
 def test_low_coverage_rejects():

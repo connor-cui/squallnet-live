@@ -48,3 +48,39 @@ def test_round_paths_keep_round_one_names():
     r1, r2 = handcheck.round_paths(1), handcheck.round_paths(2)
     assert r1["blind"].name == "handcheck_blind.csv" and r1["panels"].name == "handcheck_panels"
     assert r2["blind"].name == "handcheck_blind_r2.csv" and r2["verdicts"].name == "handcheck_blind_verdicts_r2.csv"
+
+
+def test_storm_exclusion_drops_nearby_events_in_time_and_space():
+    cat = pd.DataFrame({"station": ["A", "B", "C", "D"],
+                        "onset": pd.to_datetime(["2022-01-10 12:00", "2022-01-10 13:30",
+                                                 "2022-01-10 13:00", "2022-01-12 12:00"], utc=True),
+                        "event_class": "squall", "label_version": "v"})
+    judged = pd.DataFrame({"station": ["A"], "onset": ["2022-01-10T12:30:00+00:00"]})
+    coords = {"A": (42.0, -76.0), "B": (42.5, -75.0), "C": (42.0, -88.0), "D": (42.0, -76.0)}
+    q, _ = handcheck.make_queue_checked(cat, 10, 1, judged, lambda t: True, coords=coords)
+    # A (same event) and B (~95 km, 1 h later) are the same storm; C is ~990 km away; D is 2 days later
+    assert set(q["station"]) == {"C", "D"}
+
+
+def test_radar_check_covers_every_panel_time_and_raises_on_errors():
+    import requests
+    good, blank = _png(np.ones((4, 4, 3))), _png(np.zeros((4, 4, 3)))
+
+    class C:
+        def __init__(self, bad_at=None, err=None):
+            self.bad_at, self.err, self.calls = bad_at, err, 0
+
+        def get(self, url):
+            self.calls += 1
+            if self.err and self.calls == 2:
+                raise self.err
+            return type("R", (), {"content": blank if self.calls == self.bad_at else good})()
+
+    on = pd.Timestamp("2022-02-19 21:30", tz="UTC")
+    assert handcheck.radar_available(C(), on)
+    assert not handcheck.radar_available(C(bad_at=2), on)     # -15 min frame blank
+    r404 = requests.Response(); r404.status_code = 404
+    assert not handcheck.radar_available(C(err=requests.HTTPError(response=r404)), on)
+    import pytest
+    with pytest.raises(RuntimeError):
+        handcheck.radar_available(C(err=RuntimeError("network down")), on)

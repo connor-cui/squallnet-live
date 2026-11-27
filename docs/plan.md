@@ -39,7 +39,7 @@ Can a physics-structured model with learned Snow Squall Parameter ingredients fo
 All data goes on D: (`D:\Connor's_Drive\squallnet-live\data\...`). Nothing on C:.
 
 Stage 0–1 details to look up in the official docs before relying on them:
-- **v1 region:** the Great Lakes + Northeast states NY, PA, OH, MI, NJ, VT, NH, ME, MA, CT and RI. Add lake-shore WI, IN and IL later with the national extension.
+- **v1 region:** the Great Lakes + Northeast states NY, PA, OH, MI, NJ, VT, NH, ME, MA, CT, RI, WI, IN and IL. WI, IN and IL were added 2026-11-26 after G1 round 2 (`results/g1_report.md`): the fast-fall label rule needs more stations to keep ≥ 200 strict events.
 - **Winter:** November 1 to March 31. "2020–21" means 2020-11-01 to 2021-03-31. HRRR version 4 started in early December 2020, so HRRR-based features for 2020–21 begin then (check the exact date); the catalog itself can include November 2020.
 - **Station list for the v1 region:** IEM lists ASOS stations by state network (e.g., NY_ASOS, PA_ASOS, OH_ASOS, MI_ASOS); keep federal ASOS sites that return 1-minute data from IEM's 1-minute service. The audit estimated 450–550 such sites nationally but couldn't verify, because the NCEI 1-minute directory was down.
 - **Precipitation type:** the audit's 1-minute sample (KERI, January 2026) included a precipitation-type field alongside temperature, dewpoint, wind, gust, visibility coefficient and pressure. Confirm the field name and codes in IEM's documentation.

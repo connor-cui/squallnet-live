@@ -19,9 +19,9 @@ def test_short_squall_is_strict():
     assert ev.strict and ev.event_class == "squall" and not ev.warm
 
 
-def test_low_spell_over_30_min_is_synoptic():
-    ev = _one(add_squall(base_frame(hours=6), "2022-01-15 14:00", low_min=45))
-    assert ev.low_vis_minutes > 30
+def test_low_spell_over_60_min_is_synoptic():
+    ev = _one(add_squall(base_frame(hours=6), "2022-01-15 14:00", low_min=75))
+    assert ev.low_vis_minutes > 60
     assert ev.synoptic and not ev.strict and ev.event_class == "synoptic"
 
 
@@ -50,3 +50,49 @@ def test_final_lake_rule_keeps_warm_out_of_strict():
     out = lakefinal.apply_final_rule(cat, pd.Series([np.nan] * 3), pd.Series([np.nan] * 3))
     assert out["strict"].tolist() == [True, False, False]
     assert out["event_class"].tolist() == ["squall", "warm", "warm"]
+
+
+def test_slow_fall_is_rejected_as_slow_fall():
+    # Visibility takes 20 min to fall from 10 to 0.25 mi, and snow starts only
+    # halfway down (so the prior-snow rule can't be what rejects it; audit case).
+    df = add_squall(base_frame(hours=6), "2022-01-15 14:00", drop_min=20, snow=False)
+    df.loc["2022-01-15 14:10":"2022-01-15 15:00", "is_snow"] = True
+    cands = label.find_onsets(df, label.LabelParams())
+    assert len(cands) == 1 and (cands[0][1] - cands[0][0]) > pd.Timedelta(minutes=10)
+    stats = __import__("collections").Counter()
+    assert label.label_station(df, "TST", stats=stats).empty
+    assert stats["slow_fall"] == 1 and stats["prior_snow"] == 0
+    # with the rule switched off it would have been a strict event
+    ev = label.label_station(df, "TST", label.LabelParams(max_fall_min=30))
+    assert len(ev) == 1 and ev.iloc[0].strict
+
+
+def test_fall_time_measured_from_top_of_fall():
+    df = add_squall(base_frame(hours=6), "2022-01-15 14:00", drop_min=8)
+    ev = _one(df)
+    assert (ev.onset - ev.drop_start) <= pd.Timedelta(minutes=10)
+
+
+def test_missing_minutes_do_not_lengthen_low_spell():
+    # 5-min drop, 36 low minutes, a 30-min hole, then clear (audit case)
+    df = add_squall(base_frame(hours=6), "2022-01-15 14:00", drop_min=5, low_min=36)
+    df.loc["2022-01-15 14:42":"2022-01-15 15:11", "vis_mi"] = np.nan
+    df.loc["2022-01-15 15:12":, "vis_mi"] = 10.0
+    ev = _one(df)
+    assert ev.low_vis_minutes <= 45 and not ev.synoptic
+
+
+def test_fall_within_10_min_is_an_onset():
+    ev = _one(add_squall(base_frame(hours=6), "2022-01-15 14:00", drop_min=8))
+    assert ev.strict
+
+
+def test_label_version_covers_parsing_code(monkeypatch):
+    # Stage-1 audit: a change to 1-minute parsing (e.g. SNOW_CODES) must change the version
+    import inspect
+    from squallnet import asos1min, catalog
+    before = catalog.label_version(label.LabelParams())
+    real = inspect.getsource
+    monkeypatch.setattr(catalog.inspect, "getsource",
+                        lambda o: real(o) + ("# edited" if o is asos1min else ""))
+    assert catalog.label_version(label.LabelParams()) != before

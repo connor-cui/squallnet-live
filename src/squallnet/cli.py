@@ -227,12 +227,15 @@ def _handcheck_blind_round(a, cat, versions):
                if round_paths(k)["blind"].exists()]
     exclude = pd.concat(earlier, ignore_index=True) if earlier else None
     client = PoliteClient(pause_s=2.5)
-    q, skipped = make_queue_checked(cat, a.n, a.seed, exclude, lambda t: radar_available(client, t))
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    coords = dict(zip(st["station"], zip(st["lat"], st["lon"])))
+    q, skipped = make_queue_checked(cat, a.n, a.seed, exclude, lambda t: radar_available(client, t),
+                                    coords=coords)
     q.to_csv(paths["queue"], index=False)
     skipped.to_csv(paths["skipped"], index=False)
     b = make_blind(q, None, a.seed + 2)
     b.to_csv(paths["blind"], index=False)
-    print(f"round {a.round}: {len(b)} G1 events (excluded {0 if exclude is None else len(exclude)} judged earlier, "
+    print(f"round {a.round}: {len(b)} G1 events (excluded storms of {0 if exclude is None else len(exclude)} judged earlier, "
           f"skipped {len(skipped)} with no radar) -> {paths['blind']}")
 
 

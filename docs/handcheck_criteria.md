@@ -38,3 +38,27 @@ Round 1 failed G1 (33/50; `results/g1_report.md`). The label was revised: synopt
 - **Location:** panel titles now give the station's latitude and longitude. Round 1 misread a northern-Maine panel (B059) as Lake Superior. The B059 verdict stands as recorded, since the first verdict stands.
 - **Temperature, made precise:** "rain or mixed" means the orange temperature trace is above +2 °C at onset (the red line). A clear rain report counts too. Panel judgment is not otherwise loosened.
 - Everything else above is unchanged. Files: `handcheck_blind_r2.csv`, `handcheck_blind_verdicts_r2.csv`, `results/handcheck_panels_r2/`.
+
+## Round 3 (written 2026-11-26, before the round-3 catalog or any round-3 verdicts)
+
+Round 2 failed G1 (36/50; `results/g1_report.md`). Changes:
+- **Label:**
+  - Onset requires visibility to fall from ≥ 3 mi to ≤ 0.5 mi within 10 minutes (was 30), so the drop is sudden.
+  - Synoptic means more than 60 low-visibility minutes (round 2 used 30).
+  - The warm rule is unchanged.
+- **Region:** WI, IN and IL were added to the v1 region (47 stations) to keep ≥ 200 strict events.
+
+**Round 3** works like round 2:
+- G1 events only, seed 20261128;
+- every event judged in rounds 1–2 is excluded;
+- events with a blank national radar image at onset are skipped and logged;
+- the same verdict criteria apply.
+
+**Corrected after the independent Stage 1 audit** (2026-11-26, still before the round-3 catalog or draw):
+- **Fall time:** the 10-minute rule is now measured exactly as in the round-2 analysis, from the top of the fall (the last minute at the highest visibility in the 30 minutes before onset) down to onset. The first implementation accepted any ≥ 3 mi minute in the last 10 minutes, so slower falls could pass.
+- **Missing minutes** no longer lengthen the low-visibility spell.
+- **Same-storm exclusion:** any event within ±3 h and 500 km of an event judged in an earlier round is excluded, not just the identical event. In round 2, 20 of 50 events shared a storm with round-1 events.
+- **Radar skip:** the composite must have echo at all five panel times, not only at onset. A network error stops the draw instead of counting as missing radar.
+- **Label version:** the hash now also covers the 1-minute parsing, visibility, lake-sector and catalog code.
+
+If G1 fails again, the report gives all three rounds. Further revisions need a new dated note here before any new verdicts.
