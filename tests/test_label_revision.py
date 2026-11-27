@@ -97,3 +97,20 @@ def test_label_version_covers_parsing_code(monkeypatch):
     monkeypatch.setattr(catalog.inspect, "getsource",
                         lambda o: real(o) + ("# edited" if o is asos1min else ""))
     assert catalog.label_version(label.LabelParams()) != before
+
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+def test_high_confidence_subset_targets():
+    import pandas as pd
+    from squallnet import dataset
+    on = pd.to_datetime(["2022-01-01 12:00", "2022-01-01 18:00", "2022-01-01 20:00"], utc=True)
+    cat = pd.DataFrame({"station": "A", "onset": on, "strict": [True, True, False],
+                        "drop_start": on - pd.to_timedelta([5, 25, 3], unit="min")})
+    assert list(dataset.fast_fall(cat)) == [True, False, True]
+    iss = pd.DataFrame({"station": "A", "issue": pd.to_datetime(
+        ["2022-01-01 11:30", "2022-01-01 17:30", "2022-01-01 19:30", "2022-01-01 08:00"], utc=True)})
+    out = dataset.subset_targets(iss, cat, horizons=(60, 600))
+    assert list(out["yhc_60"]) == [1, 0, 0, 0]          # fast event within 60 min
+    assert list(out["mhc_60"]) == [False, True, False, False]   # slow event masked; non-strict ignored
+    assert list(out["yhc_600"]) == [1, 0, 0, 1]
+    assert list(out["mhc_600"]) == [False, True, False, False]  # 08:00 sees the fast one first -> positive

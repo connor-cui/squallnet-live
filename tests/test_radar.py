@@ -194,3 +194,10 @@ def test_lake_rule_release_uses_the_radar_result():
     only_ab = radar.apply_radar_rule(cat, feats.iloc[:2])
     with pytest.raises(ValueError):
         apply_final_rule(only_ab, cold * 0 + 0.0, lake * 0 + 0.0)
+
+
+def test_radar_rule_on_an_empty_catalog():
+    cat = _cat().iloc[0:0]
+    feats = radar.event_features(cat, {}, offsets=(0,))
+    out = radar.apply_radar_rule(cat, feats)
+    assert len(out) == 0 and "radar_class" in out.columns

@@ -90,7 +90,7 @@ def test_radar_check_covers_every_panel_time_and_raises_on_errors():
 def test_g1_bar_is_80_percent_of_events_drawn():
     assert handcheck.g1_needed(50) == 40
     assert handcheck.g1_needed(42) == 34          # 33/42 = 0.786 fails, 34/42 = 0.810 passes
-    assert handcheck.g1_needed(10) == 8
+    assert handcheck.g1_needed(10) == 11          # too small a round can never pass
     lo, hi = handcheck.wilson(34, 42)
     assert 0.66 < lo < 0.68 and 0.89 < hi < 0.91
-    assert handcheck.wilson(0, 0) != handcheck.wilson(0, 0)   # NaNs
+    assert all(np.isnan(handcheck.wilson(0, 0)))

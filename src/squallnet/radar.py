@@ -276,6 +276,9 @@ def apply_radar_rule(catalog: pd.DataFrame, feats: pd.DataFrame,
     c = catalog.copy()
     if "station_label_version" in c.columns:
         raise ValueError("radar rule already applied to this catalog")
+    if feats.empty:      # e.g. an early live catalog with no candidates
+        feats = pd.DataFrame({"station": pd.Series(dtype=object), "onset": pd.Series(dtype="datetime64[us, UTC]"),
+                              "cov10_0": pd.Series(dtype=float), "cov100_0": pd.Series(dtype=float)})
     f = feats.set_index(["station", "onset"])
     key = list(zip(c["station"], c["onset"]))
     cov10 = np.array([f["cov10_0"].get(k, np.nan) for k in key], float)

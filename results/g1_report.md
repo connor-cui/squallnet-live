@@ -192,7 +192,9 @@ The station signals can't separate squalls from the main false alarms (broad shi
 - Station label: 2-of-3 signals, recovery required, synoptic over 60 low minutes, warm rule, fall-time limit back to 30 minutes.
 - Radar rule at onset: echo (≥ 10 dBZ) covers ≥ 15% of the 10 km disk and ≤ 40% of the 100 km disk.
 
-Strict events: 353 before radar, **244** after (train 140, calibrate 47, G2 check 57). The radar rule removed 66 broad shields and 43 no-echo events; no radar frame was missing.
+Strict events: 353 before radar, **244** after (train 140, calibrate 47, G2 check 57). The radar rule removed 66 broad shields and 43 events with no echo at onset.
+- After the Stage-1 audit fix below, 8 of those 43 are `radar_missing` (a composite outage), leaving 35 `no_echo`.
+- The strict set is unchanged.
 
 **Draw:** seed 20261129. Every event within ±3 h and 500 km of any of the 180 events judged in rounds 1–3 was excluded, which left only **42** events. The rule for a short draw (judge all 42, pass at ≥ 34/42) was written down before any panel was built. Panels are in `results/handcheck_panels_r4/`, and verdicts in `data/processed/handcheck_blind_verdicts_r4.csv`.
 
@@ -220,22 +222,43 @@ Fall time is the strongest separator found so far. Fall time is `onset − drop_
 | ≤ 10 min | 157 (64%) | 43/45 | 35/43 | 6/6 |
 | > 10 min | 87 (36%) | 13/17 | none drawn | 20/36 = 0.56 |
 
-Rounds 1–3 were used to choose the radar thresholds, so only round 4 is fully fresh. Weighting each group by its share of the 244 gives an estimated label precision of about **0.74–0.79**. The range depends on whether in-sample rounds are included. That is close to the 80% bar but probably below it. Round 4's 0.62 is biased low by the sampling, but it was the pre-registered test, and it fails.
+Rounds 1–3 were used to choose the radar thresholds, so only round 4 is fully fresh.
 
-**Remaining false alarms:**
-- All 6 lake-effect misses are slow-fall events at stations more than 50 km downwind of a lake. The provisional lake sectors only reach 50 km, so PEO, PBG, GSH, FWA, AZO and MSS have no lake sector at all.
-- The two FZY events had lake-wind fractions of 0.26 and 0.45, just under the 0.5 cut.
-- Persistent regimes with fluctuating visibility also escape the synoptic test, because the low spell is cut short whenever visibility briefly rises.
+**Estimated precision of the whole label (corrected after the second audit):** weight each group by its share of the 244.
+
+| Data used | Fast | Slow | Weighted estimate |
+|---|---|---|---|
+| Round 4 only (fully fresh) | 6/6 | 20/36 | **0.84** |
+| All rounds (rounds 1–3 in-sample for the radar thresholds) | 84/94 | 33/53 | 0.80 |
+| Rounds 3–4 fast, round 4 slow (mixed) | 41/49 | 20/36 | 0.74 |
+
+- **Point estimates are 0.74–0.84.** With sampling uncertainty, the plausible range is about **0.62–0.88**. The fresh-only estimate has a 95% interval of 0.62–0.88 (Jeffreys); it is wide because the fast group has only 6 fresh events.
+- So the label's true precision may be at or near the 80% bar; the data can't say which side.
+- An earlier version of this report said "0.74–0.79, probably below the bar." That was wrong: it left out the fresh-only estimate.
+- **Assumption:** within each fall-time group, events in the round-4 pool are taken to be as often real squalls as the rest. They were chosen only for being away from storms already judged, and this can't be tested.
+- Round 4's 0.62 is biased low by the sampling, but it was the pre-registered test, and it fails.
+
+**Remaining false alarms (6 lake bands):**
+- **No lake sector at all**, because they are more than 50 km downwind: PEO (B010), PBG (B020), GSH (B041). A longer lake zone would cover these.
+- **FZY (B001, B034)** has a Lake Ontario sector, but the lake-wind fractions were 0.26 and 0.45, under the 0.5 cut. A longer zone alone won't fix these; the sector width or the wind cut matters.
+- **APN (B007)** has a Lake Huron sector, but the band came from Lake Michigan across the land (wind fraction 0). A Michigan sector needs a reach of about 150+ km.
+- **Persistent regimes** with fluctuating visibility also escape the synoptic test, because the low spell is cut short whenever visibility briefly rises.
 
 ## Decision after round 4 (2026-11-27, Claude, under Connor's standing "do whatever's best")
 
 Gate G1 is recorded as **failed** in four rounds (0.66, 0.72, 0.70, 0.62). No further fresh round is possible: after round 4, **0 of the 244 strict events** fall outside the storms already judged. Tuning the label again on judged events overfit twice (fresh results 0.85 → 0.70 and 0.87 → 0.62), so it is stopped.
 
 What happens instead:
-1. **Training label:** the radar-confirmed label `de54b82af3517ed3` (244 events), now `7ad059cc6034da0c` after the Stage-1 audit fixes below (same 244 strict events). Its measured noise is reported: precision about 0.74–0.79 by the estimate above, and 0.62 on the pre-registered round.
+1. **Training label:** the radar-confirmed label `de54b82af3517ed3` (244 events), now `ad8cb68c1afa9e50` after the audit fixes below (same 244 strict events). Its measured noise is reported: precision point estimates 0.74–0.84 (plausible range 0.62–0.88) by the estimate above, and 0.62 on the pre-registered round.
 2. **High-confidence subset, pre-registered now, before any model output:**
-   - It is the strict events with fall time ≤ 10 min: 157 events (train 98, calibrate 33, G2 check 26), with hand-checked precision 0.84–0.89.
-   - Every headline comparison (G2, the holdout, the live season) is also scored on this subset. Slow-fall event windows are masked: they count as neither hits nor misses.
+   - **Definition:** the strict events with fall time ≤ 10 min: 157 events (train 98, calibrate 33, G2 check 26).
+   - **Hand-checked precision:** 84/94 = 0.89 over all rounds, but **mostly in-sample**. Rounds 1–3 tuned the radar rule. The only fully fresh evidence is round 4's 6/6 (Wilson 0.61–1.0). The fast-fall label without radar scored 0.70 on fresh round-3 events.
+   - **When it was chosen:** after the round-4 verdicts were seen. It is pre-registered relative to any model output (none exists), but not relative to the hand checks.
+   - **Scoring:** every headline comparison (G2, the holdout, the live season) is also scored on this subset (`dataset.subset_targets`).
+     - At horizon h, an issue time is positive if a fast-fall strict onset falls within (issue, issue + h].
+     - It is masked if only a slower-fall strict onset does: a masked time counts as neither a hit, a miss nor a false alarm.
+     - Otherwise it is negative.
+     - The usual masks still apply: in-event and station-data outage.
    - Both results are reported. The subset is fixed by a rule on catalog columns, not by hand checks, so it also applies to the holdout and live seasons.
 3. **Stage 2 final lake rule:**
    - The planned final lake rule will extend the lake zone downwind beyond 50 km, as well as adding the lake − 850 hPa test.
@@ -259,11 +282,34 @@ An independent review checked the radar label and the round-4 procedure. It foun
 3. **Holdout radar crops would have been saved with the training crops.** They now go to the holdout folder. No 2025–26 crops existed.
 4. **Smaller fixes:** the national image size is checked, and the label hash is computed once per version instead of once per row.
 
-New label version: `7ad059cc6034da0c`. It is the same 244 strict events as `de54b82af3517ed3`; the hash changed because the radar code changed.
+Label version after these fixes: `7ad059cc6034da0c`. After the second audit's fixes (below) it is `ad8cb68c1afa9e50`. Both cover the same 244 strict events as `de54b82af3517ed3`; the hash changes whenever the radar code changes.
 
 **Caveats the review raised, reported rather than fixed:**
 - **Radar coverage gaps.** Areas outside radar coverage (Canada, the ocean) look the same as "no echo." This biases the 100 km coverage low at border and coast stations (FVE, MLT, BML, MSS), so the broad-shield test rejects less there. It would need a coverage mask.
 - **The judge sees the same composite the label uses,** so hand checks are partly a consistency check. That biases toward passing, yet the round still failed.
 - **Every round-4 event was label-positive,** so blinding hid the event identity but not the class.
 - **31 of the 180 judged events behind the radar thresholds are from 2024–25,** the G2-check winter. The rules allow it, but it is disclosed here.
+- **The G2-check winter also shaped Stage 2.** 16 of the 42 round-4 events are from 2024–25, including 3 of the 6 lake-band misses (B001, B020, B034) that motivate the Stage-2 lake-zone change. This is disclosed so the G2 result can be read with it in mind.
 - **The label hash covers the code and thresholds, not the saved crops.** If IEM later backfills frames, the same hash could give a different label. The crops are kept with the project.
+
+## Second audit (2026-11-27, independent read-only review of round 4 and the audit fixes)
+
+**What the review confirmed:**
+- The label rebuilds exactly from the saved crops: no differences in strict events, classes or coverage values.
+- Every round-4 count, the fall-time table, the 157/244 subset, the 0-fresh-events claim and the Wilson intervals all reproduce.
+- No model output exists, so the subset really is pre-registered relative to model results.
+
+**What it corrected:**
+- **The precision estimate.** The old range 0.74–0.79 left out the fresh-only 0.84 and said "probably below the bar." Corrected above.
+- **The subset's precision is mostly in-sample**, and the subset was chosen after round-4 verdicts. Now stated.
+- **The subset scoring was not defined.** Now defined and implemented (`dataset.subset_targets`, with a test).
+- **The lake-miss statements were wrong** about FZY and APN, and named stations that weren't misses. Corrected above.
+- **G2-winter influence on Stage 2** was not disclosed. Now it is.
+- **Smaller fixes:**
+  - The radar rule no longer crashes on an empty catalog (e.g. an early live catalog).
+  - A G1 round needs at least 40 events (`G1_MIN_N`), so a tiny round can't pass.
+  - A test that passed only by accident (NaN comparison) is fixed.
+
+**Not changed:**
+- Live radar crops share the training crop folder. That is not a leak.
+- A partial radar outage can still read as "no echo" (HIE and MVL on 2022-02-19, PWM above). None of these is strict.

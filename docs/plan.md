@@ -57,7 +57,12 @@ Write this definition in `notebook.md`, commit it to git, and record the commit 
   - *Synoptic:* visibility ≤1 mi lasting more than 3 h.
   - *Lake-effect, provisional (Stage 1, station data only):* the station is within about 50 km downwind of a Great Lake and the wind during the event blows from that station's lake sector. Keep a per-station sector table in `data/processed/`.
   - *Lake-effect, final (Stage 2, before any model output):* add a lake-to-850 hPa temperature difference of 13 °C or more, using HRRR 850 hPa temperature and a lake surface temperature analysis such as NOAA GLERL's GLSEA (check access).
-    - **Added 2026-11-27 after G1 round 4:** also extend the lake zone well beyond 50 km downwind. All 6 lake-band false alarms in round 4 were at stations 50–300 km downwind with no lake sector (PEO, PBG, GSH) or just under the wind-fraction cut (FZY).
+    - **Added 2026-11-27 after G1 round 4:** also extend the lake zone well beyond 50 km downwind. The round-4 lake-band false alarms were:
+      - PEO, PBG and GSH: stations with no lake sector;
+      - FZY (twice): has a sector, but the wind fractions were 0.26 and 0.45, under the 0.5 cut;
+      - APN: has a Lake Huron sector, but the band came from Lake Michigan.
+      - So the sector reach and the wind cut both matter.
+      - 3 of these 6 events are from the G2-check winter (disclosed in `results/g1_report.md`).
     - Its effect on the judged events is in-sample. Report results with and without it.
 - **Strict event:** meets the onset, 2-of-3 and recovery rules, and is in neither the synoptic nor the lake-effect class. Gate G1 counts strict events, using the provisional lake-effect rule.
 - **Weak-supervision option (the advanced version):** treat each rule (visibility, temperature, gust, pressure, SQW overlap, storm report) as a separate labeling function and fit a small label model that learns how much to trust each one (Snorkel-style). Compare it with the hand-written rule.
@@ -88,8 +93,9 @@ Expected volume (extrapolated, not counted): about 400–1,200 strict squall eve
 - **Metrics:** POD, FAR, CSI; lead time to squall onset; Brier score and reliability diagrams.
 - **High-confidence subset (pre-registered 2026-11-27, before any model output; `results/g1_report.md`, round 4):**
   - Every headline comparison is also scored on the strict events with a fall time (`onset − drop_start`) of 10 minutes or less.
-  - Hand-checked precision: 0.84–0.89, against about 0.74–0.79 for the full label.
-  - Windows of slower-fall strict events are masked: they count as neither hits nor false alarms.
+  - **Hand-checked precision:** 0.89 over all rounds, mostly in-sample. The fresh evidence is only 6/6 in round 4. The full label's estimate is 0.74–0.84, with a plausible range of 0.62–0.88.
+  - **When it was chosen:** after the round-4 verdicts, but before any model output.
+  - **Scoring (`dataset.subset_targets`):** at horizon h, an issue time is positive if a fast-fall strict onset falls in (issue, issue + h]. It is masked if only a slower-fall strict onset does: a masked time counts as neither a hit, a miss nor a false alarm. The in-event and data-outage masks still apply.
   - Report both the full-label and the subset results. The rule uses only catalog columns, so it applies unchanged to the G2 check, the holdout and the live season.
 - **Statistics:** bootstrap confidence intervals resampled by event day; Diebold–Mariano test for paired comparisons.
 - **Ablations:** remove learned ingredients, trigger, monotonic constraints, upstream inputs.

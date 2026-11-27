@@ -123,3 +123,51 @@ def targets(issues: pd.DataFrame, catalog: pd.DataFrame, horizons=HORIZONS,
     for h in horizons:
         out[f"y_{h}"] = (out["tau_min"] <= h).astype(int)
     return out
+
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+# High-confidence subset (pre-registered in docs/plan.md section 7 before any
+# model output): strict events whose fall time (onset - drop_start) is at most
+# FAST_FALL_MIN minutes. Hand-checked precision is higher for them (see
+# results/g1_report.md, round 4; mostly in-sample).
+FAST_FALL_MIN = 10
+
+
+def fast_fall(catalog: pd.DataFrame, max_min: float = FAST_FALL_MIN) -> pd.Series:
+    """True for catalog rows whose fall time is <= max_min minutes."""
+    fall = (pd.to_datetime(catalog["onset"], utc=True)
+            - pd.to_datetime(catalog["drop_start"], utc=True)).dt.total_seconds() / 60
+    return fall <= max_min
+
+
+def subset_targets(t: pd.DataFrame, catalog: pd.DataFrame, horizons=HORIZONS,
+                   max_min: float = FAST_FALL_MIN) -> pd.DataFrame:
+    """Targets for scoring on the high-confidence subset. `t` is the output of
+    targets() (columns station, issue). For each horizon h adds:
+      yhc_<h>   1 if a fast-fall strict onset is in (issue, issue + h], else 0;
+      mhc_<h>   True (masked: not a hit, miss or false alarm) if a slower-fall
+                strict onset is in that window and no fast-fall one is.
+    The usual in_event / label_ok masks still apply on top of this."""
+    cat = catalog[catalog["strict"].astype(bool)].copy()
+    cat["onset"] = pd.to_datetime(cat["onset"], utc=True)
+    cat["fast"] = fast_fall(cat, max_min).to_numpy()
+    out = t.reset_index(drop=True).copy()
+    issue = pd.to_datetime(out["issue"], utc=True)
+    nxt = {True: np.full(len(out), np.inf), False: np.full(len(out), np.inf)}
+    for s, idx in out.groupby("station").groups.items():
+        ev = cat[cat["station"] == s]
+        ti = issue.loc[idx].dt.tz_convert(None).to_numpy()
+        for fast in (True, False):
+            on = np.sort(ev.loc[ev["fast"] == fast, "onset"].dt.tz_convert(None).to_numpy())
+            if not len(on):
+                continue
+            k = np.searchsorted(on, ti, side="right")
+            has = k < len(on)
+            mins = np.full(len(ti), np.inf)
+            mins[has] = (on[k[has]] - ti[has]) / np.timedelta64(1, "m")
+            nxt[fast][np.asarray(idx)] = mins
+    for h in horizons:
+        pos = nxt[True] <= h
+        out[f"yhc_{h}"] = pos.astype(int)
+        out[f"mhc_{h}"] = (nxt[False] <= h) & ~pos
+    return out

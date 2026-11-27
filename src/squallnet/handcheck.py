@@ -333,8 +333,14 @@ def unblind(blind: pd.DataFrame, verdicts: pd.DataFrame) -> pd.DataFrame:
 
 
 # AI-assisted (Claude), 2026-11-27, see ai_log.md
+G1_MIN_N = 40   # a round smaller than this can't pass (audit 2026-11-27: 1/1 would have)
+
+
 def g1_needed(n: int, share: float = 0.8) -> int:
-    """Squalls needed among n drawn G1 events: ceil(0.8 n) (40 of 50, 34 of 42)."""
+    """Squalls needed among n drawn G1 events: ceil(0.8 n) (40 of 50, 34 of 42).
+    Rounds with fewer than G1_MIN_N events can't pass (returns n + 1)."""
+    if n < G1_MIN_N:
+        return n + 1
     return int(np.ceil(share * n - 1e-9))
 
 
