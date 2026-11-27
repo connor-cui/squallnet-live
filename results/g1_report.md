@@ -101,3 +101,85 @@ The length of the low-visibility spell doesn't separate them. How fast visibilit
 With fall time ≤ 10 min and synoptic relaxed to 60 min, there are 192 strict events at 0.85 (in-sample).
 
 These are in-sample numbers, so a fresh blind round would be needed to confirm any rule. The two G1 criteria pull against each other: a fast-fall rule strict enough to reach about 85% precision leaves fewer than 200 events in the current 11-state region.
+
+---
+
+# Round 3 (2026-11-26): fast-fall label, 14 states, fresh blind draw
+
+**Label version:** `3fe7634976f24e52`.
+- Onset needs a fall from ≥ 3 mi to ≤ 0.5 mi within 10 minutes, measured from the top of the fall.
+- Synoptic means more than 60 low-visibility minutes (missing minutes no longer count).
+- The warm rule is unchanged.
+- WI, IN and IL were added (14 states, 207 stations with 1-minute coverage).
+
+Strict events: 203 (train 127, calibrate 45, G2 check 31).
+
+**Draw:** seed 20261128, 50 G1 events. Every event within ±3 h and 500 km of any of the 130 events judged in rounds 1–2 was excluded. No event was skipped for missing radar; the check covers all five panel times. Panels are in `results/handcheck_panels_r3/`, and verdicts in `data/processed/handcheck_blind_verdicts_r3.csv`.
+
+| Criterion | Needed | Got | Pass? |
+|---|---|---|---|
+| Strict events | ≥ 200 | 203 | yes |
+| True squalls in 50 | ≥ 40 | 35 (70%) | **no** |
+
+If all 5 unsure events were squalls, precision would be 40/50, exactly the bar. Counting unsure as not a squall, as the criteria say, it fails.
+
+**Blinding note:** while checking the draw output I printed the first two rows of the blind file, which showed that B001 is FIG and B002 is PEO. Every G1 event has the same class, so no label information was exposed. Panel titles already give each station's location.
+
+**Not squalls (10):**
+- Broad snow shield, or a band that covers the station and doesn't pass: B026, B042, B044, B046, B050.
+- Lake-connected band staying in place: B009, B022, B043.
+- No radar echo (fog or ice crystals): B023, B031.
+
+**Unsure (5):**
+- B002: scattered light showers.
+- B008: far from radar, only specks of echo.
+- B011: echo stays west of the station.
+- B020: leading edge of a broad area.
+- B040: quasi-stationary band.
+
+## The fast-fall rule did not hold up on fresh events
+
+Here are the rounds 1–3 events that are strict under the current label (109 events):
+
+| Round | Events | Precision |
+|---|---|---|
+| 1 (used to choose the rule) | 25 | 0.84 |
+| 2 (used to choose the rule) | 34 | 0.85 |
+| 3 (fresh) | 50 | **0.70** |
+
+The 0.85 from the round-2 analysis was an in-sample number. On fresh events it fell to 0.70. This is the overfitting the fair-test note warned about.
+
+**What still separates squalls (pooled, in-sample, only a guide):**
+- All three signals (temperature drop, gust rise, pressure jump) instead of two of three:
+  - 0.83 pooled (76 events);
+  - 0.79 in round 3 (34 events);
+  - but only 146 strict events, below 200.
+- Gust rise ≤ 8 kt: 0.47 (15 events). Peak gust ≤ 20 kt: 0.53 (17 events).
+
+The station signals can't separate squalls from the main false alarms (broad shields, lake bands, no-echo fog) well enough to reach 80% with 200 events. Those false alarms look like squalls at the station. They are only distinguishable on radar.
+
+## Data limitations found in the Stage 1 audit
+
+- **Month-boundary gap:** IEM's 1-minute archive is missing about 13 hours at every month boundary at all stations. A single request spanning the boundary confirmed it (ERI, Jan 31 15:58 to Feb 1 05:00 UTC). Squalls in those hours are missing from the catalog. NCEI raw 1-minute files might fill the gap (UNVERIFIED).
+- **Precipitation code "ER":** it is treated as a known, non-snow type. It may be a sensor-error code. This is open.
+- **Round 2 storm clustering:** 20 of the 50 round-2 events shared a storm with round-1 events, so round 2 was less independent than it looked. Round 3 excludes whole storms.
+- **Round 2 B031** was unsure because some radar frames were missing. The old check only looked at onset; the radar check now covers all five frames.
+
+## Options (Gate G1 has failed three times; Connor decides)
+
+1. **Radar-confirmed label (recommended).**
+   - Add an objective radar test at onset from the national composite:
+     - echo at the station;
+     - limited echo coverage in a box around it, so broad shields are excluded;
+     - lake-effect still handled by the lake rule.
+   - It targets the three false-alarm types directly.
+   - Cost:
+     - one composite image per candidate event (~500 images, about 2–3 h of throttled IEM requests);
+     - code and tests;
+     - a fresh round 4.
+   - The model's inputs stay station and HRRR data, so this changes only the label.
+2. **Accept the measured label noise.**
+   - Keep the current label.
+   - Report its precision: 0.70 on the fresh round 3, the only unbiased estimate. Change G1 to measuring and reporting precision instead of an 80% bar.
+   - Fastest for the freeze, but it changes a recorded gate.
+3. **Plan fallback:** restrict to lake-shore and PA stations. This would leave far fewer than 200 events, so it doesn't fit both criteria.

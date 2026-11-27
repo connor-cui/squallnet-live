@@ -1,0 +1,51 @@
+blind_id,verdict,note,checked_at_utc
+B001,squall,"narrow E-W band drifting south over station; sharp drop, temp fall, gust",2026-11-27T02:47:10+00:00
+B002,unsure,field of scattered light cellular showers; no distinct cell at crosshair at onset though drop is sharp,2026-11-27T02:47:10+00:00
+B003,squall,"convective cell moving NE arrives at onset; gust 30 kt, temp drop, 10-min whiteout",2026-11-27T02:47:10+00:00
+B004,squall,"small convective cell crossing station; sharp 10-min drop, gust and temp dip",2026-11-27T02:47:10+00:00
+B005,squall,"SW-NE band moving east reaches station at onset; gust ramp to 30 kt, 20-min whiteout",2026-11-27T02:47:47+00:00
+B006,squall,"small cell among NW-flow showers crosses station; echo weak at crosshair but gust spike 38 kt, 8-min drop",2026-11-27T02:47:47+00:00
+B007,squall,"NW-SE band moving east crosses station at onset; temp drop, ~15-min low",2026-11-27T02:47:47+00:00
+B008,unsure,"northern Maine far from radar; only specks of echo at crosshair, gusts rise after onset (possible blowing snow or overshoot)",2026-11-27T02:48:26+00:00
+B009,not_squall,WNW-ESE lake-connected bands off Lake Erie staying near station latitude; three repeated drops as cells run along anchored band,2026-11-27T02:49:04+00:00
+B010,squall,"E-W band sags south across station at onset; temp drop 2.5 C, gust spike, 15-min whiteout",2026-11-27T02:49:04+00:00
+B011,unsure,"band stays ~25-50 km west of station in all frames, little echo at crosshair (mountains, possible beam blockage) yet 35-min low with snow",2026-11-27T02:49:04+00:00
+B012,squall,"SW-NE convective bands moving NE, cell arrives at station at onset; gusts rise, 20-min low",2026-11-27T02:49:04+00:00
+B013,squall,"cellular band moving east over station at onset; gust spike, temp drop, 6-min whiteout",2026-11-27T02:49:04+00:00
+B014,squall,"WNW-ESE band sweeps south across coastal station at onset; gust spike 28 kt, 12-min whiteout",2026-11-27T02:49:35+00:00
+B015,squall,"convective cell moving east reaches station at onset; gust spike, 10-min low",2026-11-27T02:49:35+00:00
+B016,squall,N-S line moving east arrives at onset; gusts jump from calm to 32 kt,2026-11-27T02:49:35+00:00
+B017,squall,"band moving east from NY across Lake Champlain arrives at onset; gust 40 kt, temp drop 2 C",2026-11-27T02:50:09+00:00
+B018,squall,"narrow SW-NE band moves SE across station (NW of it at -30, SE by +30); 10-min whiteout",2026-11-27T02:50:09+00:00
+B019,squall,"SW-NE frontal band moves SE across station; vis to 0.1 mi, gust 35 kt, temp drop 3.5 C",2026-11-27T02:50:09+00:00
+B020,unsure,"leading edge of a broad (~100 km) snow area arrives at onset with 4.5 C temp drop, then covers station; not a narrow band",2026-11-27T02:50:47+00:00
+B021,squall,"narrow SW-NE band moves east across station at onset; gust 32 kt, 15-min whiteout",2026-11-27T02:50:47+00:00
+B022,not_squall,long E-W band spanning the whole box at nearly fixed latitude for the hour (lake-effect band extending inland); brief drop,2026-11-27T02:50:47+00:00
+B023,not_squall,no radar echo anywhere near station; repeated vis dips before onset in light wind (fog or ice crystals),2026-11-27T02:51:24+00:00
+B024,squall,"E-W band moves east onto station at onset; 25-min low, gust rise",2026-11-27T02:51:24+00:00
+B025,squall,"cell in a field of convective snow showers moves onto station at onset; vis to 0.2 mi, temp dip",2026-11-27T02:51:24+00:00
+B026,not_squall,wide slow SW-NE band; station under its southern part in all five frames and snow with 1-3 mi vis continues 90 min; band does not pass,2026-11-27T02:52:01+00:00
+B027,squall,narrow SW-NE line moves east across station at onset; vis to 0.2 mi,2026-11-27T02:52:01+00:00
+B028,squall,"convective cell moving east arrives at station at onset; vis to 0.2 mi, gust bump, 15-min low",2026-11-27T02:52:01+00:00
+B029,squall,"E-W band moves south across station (north at -30, south by +30); 12-min whiteout",2026-11-27T02:52:36+00:00
+B030,squall,WSW-ENE band along Lake Ontario shore moves south across station (~30 km/h shift); lake-connected but moving; 35-min low then recovery,2026-11-27T02:52:36+00:00
+B031,not_squall,no radar echo near station in any frame; temp then rises 8 C (fog or warm-front event),2026-11-27T02:52:36+00:00
+B032,squall,"convective cell moving east crosses station at onset; gust spike 28 kt, temp drop",2026-11-27T02:53:08+00:00
+B033,squall,"cell in convective shower field moves east onto station at onset; gust spike, vis to 0.2 mi",2026-11-27T02:53:08+00:00
+B034,squall,"SW-NE band moving east reaches station at onset; gust 40 kt spike, 8-min whiteout",2026-11-27T02:53:08+00:00
+B035,squall,"green cell tracked eastward from W of station onto it at onset; gust spike 34 kt, 15-min low",2026-11-27T02:53:41+00:00
+B036,squall,"convective cell moving east crosses station at onset; gust spike, 8-min whiteout",2026-11-27T02:53:41+00:00
+B037,squall,"compact echo cluster moves east across station (W at -30, E by +30); 25-min low then recovery",2026-11-27T02:53:41+00:00
+B038,squall,"narrow N-S band within light snow moves east across station at onset; gust spike 24 kt, 10-min drop",2026-11-27T02:54:15+00:00
+B039,squall,"SW-NE band moves SE onto station at onset; gust 28 kt, 10-min whiteout",2026-11-27T02:54:15+00:00
+B040,unsure,"WNW-ESE narrow band over station in every frame, drifting only slowly south (quasi-stationary); weak winds",2026-11-27T02:54:15+00:00
+B041,squall,SW-NE band (possibly Lake Ontario-connected) moves SE from NW of station onto it at onset; low ~50 min before recovery,2026-11-27T02:54:58+00:00
+B042,not_squall,"broad snow shield (>100 km) over the whole box, light echo at station already at -30; blowing-snow gusts, no narrow band",2026-11-27T02:54:58+00:00
+B043,not_squall,"repeated vis dips from -90 min on in lake-effect showers; weak echo at onset, then an E-W band sits over station at +15/+30",2026-11-27T02:54:58+00:00
+B044,not_squall,broad uniform snow shield over the whole box in all frames; low vis persists 90 min with brief breaks,2026-11-27T02:55:32+00:00
+B045,squall,"green cell within light snow moves onto station at onset; gust jumps 5 to 20 kt, temp drop, vis to 0.2 mi",2026-11-27T02:55:32+00:00
+B046,not_squall,broad synoptic shield over the whole box; vis below 1 mi for an hour,2026-11-27T02:55:32+00:00
+B047,squall,"SW-NE band moves east from NW of station onto it at onset; gusts ramp 2 to 20 kt, vis 0.2 mi for 20 min",2026-11-27T02:56:04+00:00
+B048,squall,"SW-NE band moves SE across station (NW at -30, past by +15); 8-min whiteout, temp falling",2026-11-27T02:56:04+00:00
+B049,squall,"narrow SW-NE frontal line moves SE across station (NW at -30, SE by +30); vis to 0.1 mi, gust jump",2026-11-27T02:56:39+00:00
+B050,not_squall,"NW-SE streamers (NW flow) spread over station at onset and stay; snow and 0.5-3 mi vis continue through +90 min, no band passage",2026-11-27T02:56:39+00:00
