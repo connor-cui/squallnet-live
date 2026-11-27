@@ -90,7 +90,9 @@ class LabelParams:
     # with wind data have a direction in the station's lake sector (the wind
     # during the event, after the front passes).
     lake_window_min: int = 30
-    lake_min_fraction: float = 0.5
+    # Stage 2 (2026-11-27): 0.5 -> 0.3 together with a 100 km lake reach (was 50 km),
+    # chosen by the rule in results/stage2_lake_zone.md (in-sample guide).
+    lake_min_fraction: float = 0.3
     # CHOICE: one event per station per 3 h (the audit's declustering).
     decluster_min: int = 180
     # CHOICE: need >= 80% of minutes present in [drop start - 60, onset + 90]

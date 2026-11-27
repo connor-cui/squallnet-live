@@ -46,6 +46,11 @@ WANTED = [
     r":(TMP|DPT):2 m above ground:", r":(UGRD|VGRD):10 m above ground:",
     r":(TMP|DPT|UGRD|VGRD|HGT):(1000|925|850|700) mb:",   # HGT:925 is absent; harmless
 ]
+# Final lake rule (AI-assisted (Claude), 2026-11-27, see ai_log.md): 850 hPa
+# temperature at stations, plus the lake surface at points inside the lakes
+# (skin temperature, land mask, ice cover; one message each in wrfsfc, checked
+# against a saved 2022-03-28 index). About 4 messages instead of ~30.
+LAKE_WANTED = [r":TMP:850 mb:", r":TMP:surface:", r":LAND:surface:", r":ICEC:surface:"]
 
 
 def sfc_url(cycle: datetime, fh: int) -> str:

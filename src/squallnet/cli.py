@@ -134,6 +134,27 @@ def cmd_sectors(a):
     print(f"{n} of {len(tab)} stations have a lake sector (fetch {a.fetch_km} km) -> {out}")
 
 
+def cmd_lake_zone_table(a):
+    """Stage 2 lake-zone sensitivity (in-sample guide). AI-assisted (Claude), 2026-11-27."""
+    from . import lakezone
+    from .lakes import load_lake_polygons, sector_table
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    st = st[st["covers_study"]]
+    files, polys = {}, None
+    for km in lakezone.REACHES_KM:
+        f = config.INTERIM / f"lake_sectors_{km}km.csv"
+        if not f.exists():
+            polys = polys or load_lake_polygons(a.lakes)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            sector_table(st, polys, km).to_csv(f, index=False)
+        files[km] = f
+    tab = lakezone.run(pd.read_parquet(config.PROCESSED / "catalog.parquet"), files)
+    out = config.RESULTS / "stage2_lake_zone_table.csv"
+    tab.to_csv(out, index=False)
+    print(tab.to_string(index=False))
+    print("rule pick:", lakezone.pick(tab).to_dict(), "->", out)
+
+
 def cmd_catalog(a):
     from collections import Counter
     from .catalog import build_catalog
@@ -324,6 +345,12 @@ def cmd_lake_tasks(a):
     from .pipeline import lake_tasks
     _holdout_banner(a)
     t = lake_tasks(pd.read_parquet(_base(a) / "catalog.parquet"))
+    # Lake-surface points (AI-assisted (Claude), 2026-11-27): static, so kept in processed/.
+    lp = config.PROCESSED / "lake_points.csv"
+    if not lp.exists():
+        from .lakes import lake_points, load_lake_polygons
+        lake_points(load_lake_polygons(Path(a.lakes))).to_csv(lp, index=False)
+        print(f"lake surface points -> {lp}")
     out = _base(a) / "lake_hrrr_tasks.csv"
     t.to_csv(out, index=False)
     if a.holdout:
@@ -389,11 +416,19 @@ def cmd_hrrr_tasks(a):
 
 def cmd_hrrr_extract(a):
     from .hrrr_runner import run_tasks
+    from . import hrrr
     tasks = pd.read_csv(_base(a) / a.tasks, parse_dates=["cycle"])
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
-    st = st[st["covers_study"]]
+    st = st[st["covers_study"]][["station", "lat", "lon"]]
     out = _hrrr_dir(a)
-    r = run_tasks(tasks, st, out, workers=a.workers, time_budget_min=a.minutes)
+    # Lake files (AI-assisted (Claude), 2026-11-27): only the lake-rule fields, at the
+    # stations plus the lake-surface points. Chosen by the task file name.
+    lake = Path(a.tasks).name.startswith("lake_")
+    if lake:
+        lp = pd.read_csv(config.PROCESSED / "lake_points.csv")
+        st = pd.concat([st, lp[["station", "lat", "lon"]]], ignore_index=True)
+    r = run_tasks(tasks, st, out, workers=a.workers, time_budget_min=a.minutes,
+                  wanted=hrrr.LAKE_WANTED if lake else hrrr.WANTED)
     print(json.dumps(r))
 
 
@@ -499,6 +534,32 @@ def cmd_lake_temps(a):
     print(f"{df['date'].nunique()} days x {df['lake'].nunique()} lakes ({df['date'].min()} .. {df['date'].max()}) -> {a.out}")
 
 
+def cmd_lake_temps_hrrr(a):
+    """Lake surface temperatures from the lake HRRR files (GLSEA unreachable).
+    AI-assisted (Claude), 2026-11-27, see ai_log.md."""
+    from .pipeline import lake_temps_from_hrrr, static_land_points
+    files = sorted(_hrrr_dir(a).glob("lake_*.parquet"))
+    if not files:
+        raise SystemExit(f"no lake_*.parquet files in {_hrrr_dir(a)}; run hrrr-extract --tasks lake_hrrr_tasks.csv")
+    rows = pd.concat([pd.read_parquet(p) for p in files], ignore_index=True)
+    lp = pd.read_csv(config.PROCESSED / "lake_points.csv")
+    # fixed land list: made once from the training-winter files, reused for holdout and live
+    lf = config.PROCESSED / "lake_points_land.csv"
+    if not lf.exists():
+        if a.holdout:
+            raise SystemExit(f"{lf} is missing; run lake-temps-hrrr on the training files first")
+        pd.DataFrame({"station": static_land_points(rows, lp)}).to_csv(lf, index=False)
+        print(f"fixed land points -> {lf}")
+    land = pd.read_csv(lf)["station"].tolist()
+    df = lake_temps_from_hrrr(rows, lp, land)
+    out = _base(a) / "lake_temps_hrrr.csv"
+    df.to_csv(out, index=False)
+    if a.holdout:
+        print(f"holdout lake temperatures written -> {out}"); return
+    print(f"{df['date'].nunique()} days x {df['lake'].nunique()} lakes from {len(files)} files -> {out}")
+    print(df.groupby("lake")[["temp_c", "ice_frac", "n_points"]].describe().round(2).T.to_string())
+
+
 def cmd_live_score(a):
     from .season import weekly_score
     cat = pd.read_parquet(Path(a.catalog))
@@ -563,6 +624,8 @@ def main(argv=None):
     p.add_argument("--fit", nargs="+", required=True, help="station-months to fit on, e.g. ERI:2022-01 BUF:2021-02")
     p.add_argument("--validate", nargs="*", help="other station-months, checked but not fitted")
     p.set_defaults(f=cmd_vis_calibrate)
+    p = sub.add_parser("lake-zone-table", help="Stage 2 lake reach / wind-cut sensitivity (in-sample)")
+    p.add_argument("--lakes", default=str(config.DATA / "raw" / "lakes" / "ne_10m_lakes.geojson")); p.set_defaults(f=cmd_lake_zone_table)
     p = sub.add_parser("sectors"); p.add_argument("--lakes", required=True, help="lake polygons GeoJSON")
     p.add_argument("--fetch-km", type=float, default=50.0); p.set_defaults(f=cmd_sectors)
     p = sub.add_parser("catalog"); p.add_argument("--winters", type=int, nargs="+", default=config.HANDCHECK_WINTERS)
@@ -588,7 +651,11 @@ def main(argv=None):
     p = sub.add_parser("handcheck-results"); p.add_argument("--round", type=int, default=1)
     p.set_defaults(f=cmd_handcheck_results)
     # ---- Stage 2 ----
-    p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_tasks)
+    p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold)
+    p.add_argument("--lakes", default=str(config.DATA / "raw" / "lakes" / "ne_10m_lakes.geojson"))
+    p.set_defaults(f=cmd_lake_tasks)
+    p = sub.add_parser("lake-temps-hrrr", help="lake surface temperatures from the lake HRRR files")
+    p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_temps_hrrr)
     p = sub.add_parser("lake-final"); p.add_argument("--holdout", **hold)
     p.add_argument("--live", action="store_true"); p.add_argument("--hrrr-archive", help="live archive/hrrr folder (with --live)")
     p.add_argument("--lake-temps", required=True, help="CSV: date, lake, temp_c (e.g. GLSEA daily lake means)")

@@ -87,6 +87,11 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
   - No fresh events remain for another round.
   - Decided under Connor's standing "do whatever's best": go on to Stage 2 with the radar-confirmed label (now `ad8cb68c1afa9e50` after two audits; same 244 strict events), report its measured noise, and score the pre-registered high-confidence subset (fall ≤ 10 min) alongside the full label.
   - The Stage 2 lake rule also extends the lake zone downwind.
+
+  **Stage 2 progress (2026-11-27):**
+  - Lake zone extended to a 100 km reach with a 0.3 wind cut (`results/stage2_lake_zone.md`, in-sample guide). Label `a6444211365bb0e8`: 225 strict events (train 130, calibrate 44, G2 check 51); fast-fall subset 147.
+  - GLSEA unreachable; the final lake rule uses HRRR's lake surface temperature instead (plan section 5).
+  - Final lake rule applied (`results/stage2_lake_final.md`): 136 lake-effect events, 0 unknown; **238 strict events** (train 135, calibrate 47, G2 check 56; 153 fast-fall), label `final-fc8ce3f6056f`. Next: audit, then freeze the label before any model output.
   - Details are in `results/g1_report.md`.
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)

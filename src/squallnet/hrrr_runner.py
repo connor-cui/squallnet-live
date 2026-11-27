@@ -25,7 +25,7 @@ from .netclient import PoliteClient
 log = logging.getLogger(__name__)
 
 
-def grid(tasks: pd.DataFrame, out_dir: Path, make_client, max_tries: int = 20):
+def grid(tasks: pd.DataFrame, out_dir: Path, make_client, max_tries: int = 20, wanted=hrrr.WANTED):
     cache = Path(out_dir) / "grid.npz"
     if cache.exists():
         z = np.load(cache)
@@ -33,7 +33,7 @@ def grid(tasks: pd.DataFrame, out_dir: Path, make_client, max_tries: int = 20):
     last = None
     for url in tasks["url"].head(max_tries):
         try:
-            g, rc = hrrr.fetch_subset(make_client(), url)
+            g, rc = hrrr.fetch_subset(make_client(), url, wanted)
             _, lat, lon = hrrr.decode(g, rc, want_latlon=True)
             np.savez_compressed(cache, lat=lat, lon=lon)
             return lat, lon
@@ -44,19 +44,19 @@ def grid(tasks: pd.DataFrame, out_dir: Path, make_client, max_tries: int = 20):
 
 
 def run_tasks(tasks: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, workers: int = 2,
-              time_budget_min: float | None = None, client_factory=None) -> dict:
+              time_budget_min: float | None = None, client_factory=None, wanted=hrrr.WANTED) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     todo = tasks[[not (out_dir / o).exists() for o in tasks["out"]]]
     if todo.empty:
         return {"done": 0, "failed": 0, "left": 0}
     make_client = client_factory or (lambda: PoliteClient(pause_s=0, backoff_s=10, max_retries=3))
-    lat, lon = grid(todo, out_dir, make_client)
+    lat, lon = grid(todo, out_dir, make_client, wanted=wanted)
     idx = hrrr.nearest_indices(lat, lon, stations["lat"].to_numpy(), stations["lon"].to_numpy())
     names = stations["station"].tolist()
 
     def one(r):
-        g, rc = hrrr.fetch_subset(make_client(), r.url)
+        g, rc = hrrr.fetch_subset(make_client(), r.url, wanted)
         df = hrrr.extract_points(g, rc, idx, names, pd.Timestamp(r.cycle).to_pydatetime(), int(r.fh), lat, lon)
         tmp = out_dir / (r.out + ".tmp")
         df.to_parquet(tmp, index=False)

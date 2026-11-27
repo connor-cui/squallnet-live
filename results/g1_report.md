@@ -313,3 +313,7 @@ Label version after these fixes: `7ad059cc6034da0c`. After the second audit's fi
 **Not changed:**
 - Live radar crops share the training crop folder. That is not a leak.
 - A partial radar outage can still read as "no echo" (HIE and MVL on 2022-02-19, PWM above). None of these is strict.
+
+## After G1: Stage 2 lake zone (2026-11-27)
+
+The lake zone was extended to 100 km with a 0.3 wind cut (`results/stage2_lake_zone.md`). The label is now `a6444211365bb0e8` with 225 strict events (train 130, calibrate 44, G2 check 51; 147 fast-fall). The G1 numbers above describe the 244-event label they were measured on.
