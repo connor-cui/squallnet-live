@@ -82,6 +82,13 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
 
   If G1 fails, use the fallback in `docs/plan.md` section 9.
 
+  **Outcome (2026-11-27):**
+  - G1 failed on precision in all four rounds: 33/50, 36/50, 35/50 and 26/42. The 200-event criterion passed (244 strict events).
+  - No fresh events remain for another round.
+  - Decided under Connor's standing "do whatever's best": go on to Stage 2 with the radar-confirmed label `de54b82af3517ed3`, report its measured noise, and score the pre-registered high-confidence subset (fall ≤ 10 min) alongside the full label.
+  - The Stage 2 lake rule also extends the lake zone downwind.
+  - Details are in `results/g1_report.md`.
+
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
 
 - **Goal:** a model that beats the SSP and HRRR visibility on a winter it never trained or calibrated on.

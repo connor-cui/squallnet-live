@@ -183,3 +183,61 @@ The station signals can't separate squalls from the main false alarms (broad shi
    - Report its precision: 0.70 on the fresh round 3, the only unbiased estimate. Change G1 to measuring and reporting precision instead of an 80% bar.
    - Fastest for the freeze, but it changes a recorded gate.
 3. **Plan fallback:** restrict to lake-shore and PA stations. This would leave far fewer than 200 events, so it doesn't fit both criteria.
+
+**Decision (2026-11-27, Claude, under Connor's standing "do whatever's best"):** option 1, the radar-confirmed label. The rule was fixed in `docs/handcheck_criteria.md` before any round-4 data existed.
+
+# Round 4 (2026-11-27): radar-confirmed label, fresh blind draw
+
+**Label version:** `de54b82af3517ed3` (station label `9d3724045576a2c0` plus the radar rule).
+- Station label: 2-of-3 signals, recovery required, synoptic over 60 low minutes, warm rule, fall-time limit back to 30 minutes.
+- Radar rule at onset: echo (≥ 10 dBZ) covers ≥ 15% of the 10 km disk and ≤ 40% of the 100 km disk.
+
+Strict events: 353 before radar, **244** after (train 140, calibrate 47, G2 check 57). The radar rule removed 66 broad shields and 43 no-echo events; no radar frame was missing.
+
+**Draw:** seed 20261129. Every event within ±3 h and 500 km of any of the 180 events judged in rounds 1–3 was excluded, which left only **42** events. The rule for a short draw (judge all 42, pass at ≥ 34/42) was written down before any panel was built. Panels are in `results/handcheck_panels_r4/`, and verdicts in `data/processed/handcheck_blind_verdicts_r4.csv`.
+
+| Criterion | Needed | Got | Pass? |
+|---|---|---|---|
+| Strict events | ≥ 200 | 244 | yes |
+| True squalls in 42 | ≥ 34 (80%) | 26 (62%; 95% interval 0.47–0.75) | **no** |
+
+Even if all 6 unsure events were squalls, the count would be 32/42, still short.
+
+**Not squalls (10):**
+- Lake-effect bands, anchored or persistent over the station: B001, B034 (FZY, Lake Ontario shore band), B007 (APN, Lake Michigan cloud streets), B010 (PEO), B020 (PBG), B041 (GSH, Lake Michigan streamers).
+- Broad echo, low visibility for an hour with no discrete arrival: B030, B031, B035, B037.
+
+**Unsure (6):** B006, B033 (lake-connected bands that do move), B008, B017 (wide areas of showers), B038 (weak echo), B039 (band at the edge of radar coverage).
+
+## Why round 4 scored lower than round 3
+
+**The draw was not a random sample of the label.** Round 3 drew from the fast-fall catalog, so its storm exclusion removed mostly fast-fall storms. Round 4's leftover pool was therefore mostly slower-fall events: 36 of 42, against 87 of 244 (36%) in the whole label.
+
+Fall time is the strongest separator found so far. Fall time is `onset − drop_start`, already in the catalog. Here are the judged events strict under the current label:
+
+| Fall time | Share of the 244 | Rounds 1–2 | Round 3 | Round 4 (fresh) |
+|---|---|---|---|---|
+| ≤ 10 min | 157 (64%) | 43/45 | 35/43 | 6/6 |
+| > 10 min | 87 (36%) | 13/17 | none drawn | 20/36 = 0.56 |
+
+Rounds 1–3 were used to choose the radar thresholds, so only round 4 is fully fresh. Weighting each group by its share of the 244 gives an estimated label precision of about **0.74–0.79**. The range depends on whether in-sample rounds are included. That is close to the 80% bar but probably below it. Round 4's 0.62 is biased low by the sampling, but it was the pre-registered test, and it fails.
+
+**Remaining false alarms:**
+- All 6 lake-effect misses are slow-fall events at stations more than 50 km downwind of a lake. The provisional lake sectors only reach 50 km, so PEO, PBG, GSH, FWA, AZO and MSS have no lake sector at all.
+- The two FZY events had lake-wind fractions of 0.26 and 0.45, just under the 0.5 cut.
+- Persistent regimes with fluctuating visibility also escape the synoptic test, because the low spell is cut short whenever visibility briefly rises.
+
+## Decision after round 4 (2026-11-27, Claude, under Connor's standing "do whatever's best")
+
+Gate G1 is recorded as **failed** in four rounds (0.66, 0.72, 0.70, 0.62). No further fresh round is possible: after round 4, **0 of the 244 strict events** fall outside the storms already judged. Tuning the label again on judged events overfit twice (fresh results 0.85 → 0.70 and 0.87 → 0.62), so it is stopped.
+
+What happens instead:
+1. **Training label:** the radar-confirmed label `de54b82af3517ed3` (244 events). Its measured noise is reported: precision about 0.74–0.79 by the estimate above, and 0.62 on the pre-registered round.
+2. **High-confidence subset, pre-registered now, before any model output:**
+   - It is the strict events with fall time ≤ 10 min: 157 events (train 98, calibrate 33, G2 check 26), with hand-checked precision 0.84–0.89.
+   - Every headline comparison (G2, the holdout, the live season) is also scored on this subset. Slow-fall event windows are masked: they count as neither hits nor misses.
+   - Both results are reported. The subset is fixed by a rule on catalog columns, not by hand checks, so it also applies to the holdout and live seasons.
+3. **Stage 2 final lake rule:**
+   - The planned final lake rule will extend the lake zone downwind beyond 50 km, as well as adding the lake − 850 hPa test.
+   - It is revised in Stage 2 as the plan allows. Its effect on the 222 judged events is reported as in-sample. Results are given for the label with and without it.
+4. The plan's fallback (restrict to lake-shore and PA stations) is not used. The lake-shore stations are where the remaining false alarms are.

@@ -332,6 +332,22 @@ def unblind(blind: pd.DataFrame, verdicts: pd.DataFrame) -> pd.DataFrame:
     return blind.merge(verdicts.drop_duplicates("blind_id", keep="first"), on="blind_id", how="left")
 
 
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+def g1_needed(n: int, share: float = 0.8) -> int:
+    """Squalls needed among n drawn G1 events: ceil(0.8 n) (40 of 50, 34 of 42)."""
+    return int(np.ceil(share * n - 1e-9))
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> list:
+    """95% Wilson score interval for k successes in n."""
+    if n == 0:
+        return [float("nan"), float("nan")]
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [round(float(c - h), 3), round(float(c + h), 3)]
+
+
 def blind_results(blind: pd.DataFrame, verdicts: pd.DataFrame, g1_n: int = 50) -> dict:
     """G1 precision over the first g1_n G1 queue positions, and the squall share
     in each near-miss group."""

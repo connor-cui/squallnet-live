@@ -1,0 +1,43 @@
+blind_id,verdict,note,checked_at_utc
+B001,not_squall,"Lake Ontario band wavering over station, lake-anchored",2026-11-27T16:21:56+00:00
+B002,squall,"compact cell moves W-E across station, vis drop matches arrival",2026-11-27T16:21:56+00:00
+B003,squall,"convective snow-shower cell over station at onset, passes, brief vis drop",2026-11-27T16:21:56+00:00
+B004,squall,narrow WNW-ESE streamer arrives at station at onset and moves on,2026-11-27T16:22:14+00:00
+B005,squall,"NW-SE snow band moves across station, vis drop matches passage",2026-11-27T16:22:14+00:00
+B006,unsure,"band along St Lawrence valley from east end of Lake Ontario, shifts onto station with gust and pressure rise; lake-connected",2026-11-27T16:22:14+00:00
+B007,not_squall,W-E lake-effect cloud streets off Lake Michigan persist over station for the hour,2026-11-27T16:22:30+00:00
+B008,unsure,"leading edge of a wide area of cellular snow showers, not a narrow band; repeated drops",2026-11-27T16:22:30+00:00
+B009,squall,"thin NW-SE band drifts over station, 15-min drop lines up, recovers",2026-11-27T16:22:30+00:00
+B010,not_squall,"multiple lake-effect bands south of Lake Ontario, visibility already fluctuating for 90 min, no discrete arrival",2026-11-27T16:22:44+00:00
+B011,squall,"compact cell moves east onto station, 20-min drop with gust spike and temp dip",2026-11-27T16:22:44+00:00
+B012,squall,"narrow SW-NE band moves east across station, drop lines up",2026-11-27T16:22:44+00:00
+B013,squall,"small cell crosses station at onset, 35-kt gust, temp dip, 15-min drop",2026-11-27T16:22:54+00:00
+B014,squall,convective snow cell arrives at onset and passes; temp falls into the drop,2026-11-27T16:22:54+00:00
+B015,squall,"cells moving ENE cross station, drop lines up, second cell at +25",2026-11-27T16:22:54+00:00
+B016,squall,"snow-shower cell crosses station at onset, temp dip, drop lines up",2026-11-27T16:23:09+00:00
+B017,unsure,"widespread scattered showers, visibility fluctuating before onset, no single cell clearly tied to the drop",2026-11-27T16:23:09+00:00
+B018,squall,"narrow WNW-ESE bands in a cluster moving ESE; band crosses at onset, recovers within 30 min",2026-11-27T16:23:09+00:00
+B019,squall,"W-E band moves east across station, drop lines up with arrival",2026-11-27T16:23:19+00:00
+B020,not_squall,long SW-NE band stays in place with station under its tip for an hour (lake-connected),2026-11-27T16:23:19+00:00
+B021,squall,"cells move east, one crosses station at onset with gust rise, 20-min drop",2026-11-27T16:23:19+00:00
+B022,squall,"SW-NE band moves SE across station, gusts near 40 kt, drop lines up",2026-11-27T16:23:30+00:00
+B023,squall,"organized band arrives at onset with gust jump to ~40 kt, visibility 0.2 mi",2026-11-27T16:23:30+00:00
+B024,squall,"band moves E onto station at onset with gust spike and temp dip, 20-min drop",2026-11-27T16:23:30+00:00
+B025,squall,"WNW-ESE band moves ~50 km east onto station, low 40 min then clears",2026-11-27T16:23:47+00:00
+B026,squall,"compact cell moves SE onto station at onset, gust spike and temp drop",2026-11-27T16:23:47+00:00
+B027,squall,"SW-NE frontal band moves east across station, gust ~30 kt, drop at arrival",2026-11-27T16:23:47+00:00
+B028,squall,"cluster of cells moves ENE across station, low 45 min then clears",2026-11-27T16:23:59+00:00
+B029,squall,"green convective cell moves onto station at onset, gust spike and temp drop",2026-11-27T16:23:59+00:00
+B030,not_squall,"broad lake-effect plus synoptic echo, visibility fluctuating for 90 min and staying low, no discrete arrival",2026-11-27T16:23:59+00:00
+B031,not_squall,"broad area of echo covers station most of the hour, cooling rain-to-snow transition, no narrow band",2026-11-27T16:24:20+00:00
+B032,squall,"discrete cell moves SE across station, gust rise, 20-min drop",2026-11-27T16:24:20+00:00
+B033,unsure,"thin lake-connected NW-SE streamers, low 50 min then repeated drops for an hour; no single passage",2026-11-27T16:24:20+00:00
+B034,not_squall,single Lake Ontario shore band anchored over station for the whole period,2026-11-27T16:24:34+00:00
+B035,not_squall,"broad light snow area over eastern Wisconsin, low visibility for an hour, no discrete arrival",2026-11-27T16:24:34+00:00
+B036,squall,"cluster with stronger cores moves ENE across station, 45-min drop then clears (temperature trace glitchy)",2026-11-27T16:24:34+00:00
+B037,not_squall,"broad light echo covers station all hour with lake bands nearby, low 75 min, no discrete arrival",2026-11-27T16:24:51+00:00
+B038,unsure,"weak cluster crosses station, gradual 25-min fall, echo near station weak",2026-11-27T16:24:51+00:00
+B039,unsure,"band along the border lingers over station 30+ min; gust jump and pressure rise at +17 suggest a front, but band motion unclear near the edge of coverage",2026-11-27T16:24:51+00:00
+B040,squall,"snow-shower cell crosses station at onset, clean 20-min drop with temp dip",2026-11-27T16:25:01+00:00
+B041,not_squall,"Lake Michigan streamers persist over station, low visibility 90+ min",2026-11-27T16:25:01+00:00
+B042,squall,"WSW-ENE band moves east onto station at onset, 35-min drop then clears",2026-11-27T16:25:01+00:00

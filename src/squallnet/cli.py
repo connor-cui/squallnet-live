@@ -300,7 +300,13 @@ def cmd_handcheck_results(a):
         raise SystemExit("not every blind id has a verdict yet; finish judging before unblinding")
     rep = blind_results(b, v)
     rep["label_versions"] = sorted(b["label_version"].unique())
-    rep["G1_precision_ok"] = rep["g1"]["queue_positions"] >= 50 and rep["g1"]["true_squalls"] >= 40
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md: the bar is 80% of the events
+    # drawn (40/50; 34/42 when the storm exclusion leaves fewer, see handcheck_criteria.md).
+    from .handcheck import g1_needed, wilson
+    n, k = rep["g1"]["queue_positions"], rep["g1"]["true_squalls"]
+    rep["g1"]["needed"] = g1_needed(n)
+    rep["g1"]["wilson95"] = wilson(k, n)
+    rep["G1_precision_ok"] = n > 0 and k >= g1_needed(n)
     rep["run_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     print(json.dumps(rep, indent=2, default=str))
 

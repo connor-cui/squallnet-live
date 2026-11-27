@@ -102,3 +102,10 @@ Round 3 failed G1 (35/50; `results/g1_report.md`). The fast-fall rule's in-sampl
   - a 10-minute fall limit, which kept no extra precision with radar and left too few events.
 - **Expected result:** about 244 strict events.
 - **Round-4 caveat:** the remaining false alarms in the dev set are lake bands and bands that don't pass the station. Round 4 could still fall short of 80%.
+
+**Round-4 size, decided 2026-11-27 after the draw and before any panel was built or judged:**
+- The draw found only **42** eligible events, not 50. After the storm exclusion (±3 h and 500 km of any of the 180 events judged in rounds 1–3), only 42 of the 244 strict events remain. Radar was available for all 42; none was skipped.
+- **Decision (Claude, under Connor's standing "do whatever's best"):** judge all 42 and keep the same 80% bar. G1 passes with **≥ 34/42** squalls (34/42 = 0.81; 33/42 = 0.79 fails) and ≥ 200 strict events. Unsure still counts as not a squall.
+- **Why not loosen the storm exclusion to reach 50:** the extra events would come from storms already looked at during label development, which is the dependence round 3 was built to remove. Fewer independent events is better than more dependent ones.
+- **Caveat to report:** 42 events give a wide uncertainty band. At 0.81, the 95% Wilson interval is roughly 0.67–0.90. The interval is reported alongside the result.
+- The round-4 blind file was not printed or opened beyond its row count.

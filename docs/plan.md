@@ -57,6 +57,8 @@ Write this definition in `notebook.md`, commit it to git, and record the commit 
   - *Synoptic:* visibility ≤1 mi lasting more than 3 h.
   - *Lake-effect, provisional (Stage 1, station data only):* the station is within about 50 km downwind of a Great Lake and the wind during the event blows from that station's lake sector. Keep a per-station sector table in `data/processed/`.
   - *Lake-effect, final (Stage 2, before any model output):* add a lake-to-850 hPa temperature difference of 13 °C or more, using HRRR 850 hPa temperature and a lake surface temperature analysis such as NOAA GLERL's GLSEA (check access).
+    - **Added 2026-11-27 after G1 round 4:** also extend the lake zone well beyond 50 km downwind. All 6 lake-band false alarms in round 4 were at stations 50–300 km downwind with no lake sector (PEO, PBG, GSH) or just under the wind-fraction cut (FZY).
+    - Its effect on the judged events is in-sample. Report results with and without it.
 - **Strict event:** meets the onset, 2-of-3 and recovery rules, and is in neither the synoptic nor the lake-effect class. Gate G1 counts strict events, using the provisional lake-effect rule.
 - **Weak-supervision option (the advanced version):** treat each rule (visibility, temperature, gust, pressure, SQW overlap, storm report) as a separate labeling function and fit a small label model that learns how much to trust each one (Snorkel-style). Compare it with the hand-written rule.
 - **Hand check:** review randomly chosen events from the 2020–21 to 2024–25 winters on radar loops and record precision: 50 for Gate G1, then 100+ in total before the write-up. This is what makes the label credible to judges. Don't draw hand-check events from the held-out 2025–26 winter.
@@ -84,6 +86,11 @@ Expected volume (extrapolated, not counted): about 400–1,200 strict squall eve
 - **Live season:** 2026–27, forecasts logged before the weather.
 - **Baselines:** HRRR visibility; SSP threshold; LAMP; persistence; NWS SQW compared only on SQW-eligible events (non-lake, transient, sub-freezing) at a matched false-alarm rate.
 - **Metrics:** POD, FAR, CSI; lead time to squall onset; Brier score and reliability diagrams.
+- **High-confidence subset (pre-registered 2026-11-27, before any model output; `results/g1_report.md`, round 4):**
+  - Every headline comparison is also scored on the strict events with a fall time (`onset − drop_start`) of 10 minutes or less.
+  - Hand-checked precision: 0.84–0.89, against about 0.74–0.79 for the full label.
+  - Windows of slower-fall strict events are masked: they count as neither hits nor false alarms.
+  - Report both the full-label and the subset results. The rule uses only catalog columns, so it applies unchanged to the G2 check, the holdout and the live season.
 - **Statistics:** bootstrap confidence intervals resampled by event day; Diebold–Mariano test for paired comparisons.
 - **Ablations:** remove learned ingredients, trigger, monotonic constraints, upstream inputs.
 - **Expected results (audit estimates):** CSI ≥2× HRRR visibility (85–90% chance); ≥1.5× SSP (75–80%); about a tie with LAMP (40–50% to beat it). If LAMP ties, lead with lead time to onset and interpretability.
