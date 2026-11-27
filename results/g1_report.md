@@ -316,4 +316,4 @@ Label version after these fixes: `7ad059cc6034da0c`. After the second audit's fi
 
 ## After G1: Stage 2 lake zone (2026-11-27)
 
-The lake zone was extended to 100 km with a 0.3 wind cut (`results/stage2_lake_zone.md`). The label is now `a6444211365bb0e8` with 225 strict events (train 130, calibrate 44, G2 check 51; 147 fast-fall). The G1 numbers above describe the 244-event label they were measured on.
+The lake zone was extended to 100 km with a 0.3 wind cut (`results/stage2_lake_zone.md`). The provisional label is `a6444211365bb0e8` with 225 strict events (train 130, calibrate 44, G2 check 51; 147 fast-fall). The final lake rule (`results/stage2_lake_final.md`) gives the final label `final-df7aa4e7ceb3` with 237 strict events. The G1 numbers above describe the 244-event label they were measured on.

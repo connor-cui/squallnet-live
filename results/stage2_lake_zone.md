@@ -18,7 +18,7 @@ The plan (section 5) therefore extends the lake zone in the Stage 2 lake rule.
 - **Wind cut:** an event is lake-effect when the fraction is at least the cut (0.5, 0.3 or 0.1).
 - **Precision:** each event is matched to a hand-check verdict from rounds 1–4 (same station, within 30 minutes of the onset). Precision is the share of matched events still strict that were judged squalls.
 
-**This is in-sample.** The verdicts are the same ones that showed the problem, so the table guides the choice but is not a test of it. Three of the six round-4 lake misses are in the G2-check winter (2024–25).
+**This is in-sample.** The verdicts are the same ones that showed the problem, so the table guides the choice but is not a test of it. The verdicts include G2-check-winter (2024–25) events, among them three of the six round-4 lake misses, so G2 is not fully independent of this choice; the holdout winter and the live season are.
 
 ## Selection rule
 
@@ -67,7 +67,7 @@ The rule is coded as `lakezone.pick`.
 
 A longer lake zone mostly removes real squalls, not lake bands. At the picked setting, 8 of the 14 judged events it removes were judged squalls; at 200 km / 0.5, 18 of 28. Distance and wind direction alone barely separate lake bands from squalls downwind of the lakes. Precision still rises, slowly, because the removed events are judged squalls less often (8/14 = 0.57) than the events kept (0.82).
 
-The final lake rule (ΔT = lake surface − 850 hPa temperature ≥ 13 °C) can only move events *back out* of the lake class, never add new ones. It keeps the lake label only where lake-effect conditions held. So it may restore some of these squalls. Its effect is reported in `results/stage2_lake_final.md` once the HRRR lake fields are extracted.
+The final lake rule (ΔT = lake surface − 850 hPa temperature ≥ 13 °C) can only move events *back out* of the lake class, never add new ones. It keeps the lake label only where lake-effect conditions held. So it may restore some of these squalls. Its effect is in `results/stage2_lake_final.md`: it returns 3 of the 8 judged squalls (and 1 unsure event) to strict.
 
 ## Caveats
 

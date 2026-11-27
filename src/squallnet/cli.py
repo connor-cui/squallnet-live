@@ -344,14 +344,15 @@ def cmd_handcheck_results(a):
 def cmd_lake_tasks(a):
     from .pipeline import lake_tasks
     _holdout_banner(a)
-    t = lake_tasks(pd.read_parquet(_base(a) / "catalog.parquet"))
+    sfx = "_live" if getattr(a, "live", False) else ""   # live season: run after it ends
+    t = lake_tasks(pd.read_parquet(_base(a) / f"catalog{sfx}.parquet"))
     # Lake-surface points (AI-assisted (Claude), 2026-11-27): static, so kept in processed/.
     lp = config.PROCESSED / "lake_points.csv"
     if not lp.exists():
         from .lakes import lake_points, load_lake_polygons
         lake_points(load_lake_polygons(Path(a.lakes))).to_csv(lp, index=False)
         print(f"lake surface points -> {lp}")
-    out = _base(a) / "lake_hrrr_tasks.csv"
+    out = _base(a) / f"lake_hrrr_tasks{sfx}.csv"
     t.to_csv(out, index=False)
     if a.holdout:
         print(f"holdout lake tasks written -> {out}"); return
@@ -556,8 +557,8 @@ def cmd_lake_temps_hrrr(a):
     df.to_csv(out, index=False)
     if a.holdout:
         print(f"holdout lake temperatures written -> {out}"); return
-    print(f"{df['date'].nunique()} days x {df['lake'].nunique()} lakes from {len(files)} files -> {out}")
-    print(df.groupby("lake")[["temp_c", "ice_frac", "n_points"]].describe().round(2).T.to_string())
+    print(f"{df['cycle'].nunique()} cycles x {df['lake'].nunique()} lakes from {len(files)} files -> {out}")
+    print(df.groupby("lake")[["temp_c", "ice_frac", "n_points", "unknown_frac"]].describe().round(2).T.to_string())
 
 
 def cmd_live_score(a):
@@ -653,6 +654,7 @@ def main(argv=None):
     # ---- Stage 2 ----
     p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold)
     p.add_argument("--lakes", default=str(config.DATA / "raw" / "lakes" / "ne_10m_lakes.geojson"))
+    p.add_argument("--live", action="store_true", help="live 2026-27 catalog (after the season)")
     p.set_defaults(f=cmd_lake_tasks)
     p = sub.add_parser("lake-temps-hrrr", help="lake surface temperatures from the lake HRRR files")
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_lake_temps_hrrr)

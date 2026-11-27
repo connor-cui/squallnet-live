@@ -70,8 +70,15 @@ def lake_final(catalog: pd.DataFrame, lake_points: pd.DataFrame, lake_temps: pd.
     # Colab lake files carry raw GRIB fields (K); live archives carry t850_c (degC)
     t850_col = pts["t850_c"] if "t850_c" in pts else pts["TMP:850 mb"] - 273.15
     t850 = dict(zip(zip(pts["station"], pts["cycle"]), t850_col))
-    lt = lake_temps.assign(date=pd.to_datetime(lake_temps["date"]).dt.date)
-    lt = lt.set_index(["date", "lake"])["temp_c"]
+    # Lake temperature from the SAME cycle as the 850 hPa value when the table has a
+    # cycle column (HRRR lake points); a daily table (GLSEA) is read on the cycle's
+    # date, never a later day. Audit fix (Claude), 2026-11-27: was a daily mean that
+    # included cycles after the onset.
+    by_cycle = "cycle" in lake_temps
+    if by_cycle:
+        lt = lake_temps.assign(cycle=pd.to_datetime(lake_temps["cycle"], utc=True)).set_index(["cycle", "lake"])["temp_c"]
+    else:
+        lt = lake_temps.assign(date=pd.to_datetime(lake_temps["date"]).dt.date).set_index(["date", "lake"])["temp_c"]
     lakes_of = {r.station: json.loads(r.lakes) if isinstance(r.lakes, str) else []
                 for r in sector_table.itertuples(index=False)} if "lakes" in sector_table else {}
     t_list, l_list = [], []
@@ -80,9 +87,10 @@ def lake_final(catalog: pd.DataFrame, lake_points: pd.DataFrame, lake_temps: pd.
             t_list.append(np.nan); l_list.append(np.nan); continue
         c = pd.Timestamp(hrrr.usable_cycle(t.to_pydatetime()))
         t_list.append(t850.get((s, c), np.nan))
-        # an onset soon after 00 UTC uses the previous day's cycle, so fall back one day
-        # (lake temperature changes slowly). AI-assisted (Claude), 2026-11-27.
-        temps = [_lake_temp(lt, t.date(), name) for name in lakes_of.get(s, [])]
+        key = c if by_cycle else c.date()
+        # the warmest lake within the station's reach: lake effect needs one lake warm
+        # enough (documented in results/stage2_lake_final.md)
+        temps = [lt.get((key, name), np.nan) for name in lakes_of.get(s, [])]
         l_list.append(np.nanmax(temps) if temps and not np.all(np.isnan(temps)) else np.nan)
     out = apply_final_rule(cat, pd.Series(t_list, index=cat.index), pd.Series(l_list, index=cat.index))
     out["label_version_provisional"] = cat["label_version"]
@@ -94,45 +102,46 @@ def lake_final(catalog: pd.DataFrame, lake_points: pd.DataFrame, lake_temps: pd.
     return out
 
 
-def _lake_temp(lt: pd.Series, day, lake: str) -> float:
-    v = lt.get((day, lake), np.nan)
-    return lt.get((day - pd.Timedelta(days=1).to_pytimedelta(), lake), np.nan) if np.isnan(v) else v
-
-
 # AI-assisted (Claude), 2026-11-27, see ai_log.md
-HRRR_LAKE_PRODUCT = ("HRRR wrfsfc f01 TMP:surface, mean over the lake_points lattice minus fixed land "
-                     "points; ice (ICEC>=0.5, or LAND=1 at a point that is water in other files) counts as 0 C")
+HRRR_LAKE_PRODUCT = ("HRRR wrfsfc f01 TMP:surface at the usable cycle, mean over the lake_points lattice; "
+                     "fixed land points left out; ice (ICEC>=0.5) counts as 0 C; water points with LAND=1 "
+                     "(unknown model state) left out")
 
 
 def static_land_points(rows: pd.DataFrame, lake_pts: pd.DataFrame) -> list[str]:
-    """Lattice points HRRR marks as land in EVERY file (islands, shore). HRRR's
-    LAND field also turns to 1 over ice-covered water (seen 2026-11-27: 535 of
-    608 points flip, more often in Jan-Mar, never together with ICEC >= 0.5),
-    so only points that are land in every file are treated as land. Computed
-    once on the training files and saved, so every winter uses the same list."""
+    """Lattice points HRRR marks as land in EVERY lake file (islands, shore).
+    HRRR's LAND field also flips to 1 at many water points (535 of 608 points
+    flip; never together with ICEC >= 0.5, and often at above-freezing
+    temperatures, so it is not an ice flag). Made once from all 2020-21 to
+    2024-25 lake files and saved, so every winter uses the same list."""
     r = rows[rows["station"].isin(lake_pts["station"])]
     g = r.groupby("station")["LAND:surface"].min()
     return sorted(g[g >= 0.5].index)
 
 
 def lake_temps_from_hrrr(rows: pd.DataFrame, lake_pts: pd.DataFrame, land: list[str]) -> pd.DataFrame:
-    """Lake surface temperature per (date, lake) from the lake-point rows of the
-    lake HRRR files, in the same layout as the GLSEA table (date, lake, temp_c).
-    Used because GLSEA's server was unreachable (2026-11-27). Ice counts as 0 C,
-    the water temperature under ice, as a lake-mean analysis reports it."""
+    """Lake surface temperature per (cycle, lake) from the lake-point rows of the
+    lake HRRR files (f01). Used because GLSEA's server was unreachable
+    (2026-11-27). Ice (ICEC >= 0.5) counts as 0 C, the water under the ice.
+    A water point with LAND = 1 is in an unknown model state and is left out
+    (audit 2026-11-27: those values reach 19.6 C, so they are not ice)."""
     r = rows[rows["station"].isin(lake_pts["station"]) & ~rows["station"].isin(land)].copy()
     if "fh" in r:
         r = r[r["fh"] == 1]
     r = r.merge(lake_pts[["station", "lake"]], on="station")
-    ice = (r["ICEC:surface"] >= 0.5) | (r["LAND:surface"] >= 0.5)
-    r["temp_c"] = np.where(ice, 0.0, r["TMP:surface"] - 273.15)
-    r["ice"] = ice.astype(float)
-    r["date"] = pd.to_datetime(r["cycle"], utc=True).dt.strftime("%Y-%m-%d")
-    out = r.groupby(["date", "lake"]).agg(temp_c=("temp_c", "mean"), ice_frac=("ice", "mean"),
-                                         n_points=("temp_c", "size")).reset_index()
+    unknown = r["LAND:surface"] >= 0.5
+    ice = (r["ICEC:surface"] >= 0.5) & ~unknown
+    r["temp_c"] = np.where(unknown, np.nan, np.where(ice, 0.0, r["TMP:surface"] - 273.15))
+    r["ice"] = np.where(unknown, np.nan, ice.astype(float))
+    r["unknown"] = unknown.astype(float)
+    r["cycle"] = pd.to_datetime(r["cycle"], utc=True)
+    out = r.groupby(["cycle", "lake"]).agg(temp_c=("temp_c", "mean"), ice_frac=("ice", "mean"),
+                                          n_points=("temp_c", "count"),
+                                          unknown_frac=("unknown", "mean")).reset_index()
+    out["date"] = out["cycle"].dt.strftime("%Y-%m-%d")
     out["temp_c"] = out["temp_c"].round(3)
     out["product"] = HRRR_LAKE_PRODUCT
-    return out
+    return out[["cycle", "date", "lake", "temp_c", "ice_frac", "n_points", "unknown_frac", "product"]]
 
 
 def final_label_version(provisional_versions) -> str:
@@ -145,6 +154,14 @@ def final_label_version(provisional_versions) -> str:
     h.update(str(list(provisional_versions)).encode())
     h.update(inspect.getsource(lakefinal).encode())
     h.update(repr(lakefinal.LAKE_850_DT_C).encode())
+    # Audit fix (Claude), 2026-11-27: also pin how the lake temperature is made
+    for f in (lake_final, lake_temps_from_hrrr, static_land_points):
+        h.update(inspect.getsource(f).encode())
+    h.update(HRRR_LAKE_PRODUCT.encode())
+    h.update(repr(hrrr.LAKE_WANTED).encode())
+    for name in ("lake_points.csv", "lake_points_land.csv"):
+        p = config.PROCESSED / name
+        h.update(p.read_bytes().replace(bytes((13, 10)), bytes((10,))) if p.exists() else b"missing")  # same on any checkout
     return "final-" + h.hexdigest()[:12]
 
 

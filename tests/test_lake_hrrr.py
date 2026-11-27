@@ -28,35 +28,60 @@ def test_lake_points_inside_each_lake():
 def test_lake_temps_from_hrrr_land_ice_and_fh():
     lp = pd.DataFrame({"station": [f"LK_ERI_00{k}" for k in range(4)], "lat": 42.5, "lon": -80.5,
                        "lake": "Lake Erie"})
-    c1, c2 = T("2022-01-15 12:00"), T("2022-01-16 12:00")
+    c1, c2 = T("2022-01-15 12:00"), T("2022-01-15 13:00")
     rows = pd.DataFrame({"station": ["LK_ERI_000", "LK_ERI_001", "LK_ERI_002", "LK_ERI_003", "ERI", "LK_ERI_000",
                                      "LK_ERI_000", "LK_ERI_001", "LK_ERI_002", "LK_ERI_003"],
                          "cycle": [c1] * 6 + [c2] * 4, "fh": [1, 1, 1, 1, 1, 2, 1, 1, 1, 1],
-                         "TMP:surface": [277.15, 260.0, 300.0, 262.0, 250.0, 290.0, 276.15, 275.15, 300.0, 274.15],
+                         "TMP:surface": [277.15, 260.0, 300.0, 290.0, 250.0, 290.0, 276.15, 275.15, 300.0, 274.15],
                          "LAND:surface": [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-                         "ICEC:surface": [0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]})
+                         "ICEC:surface": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]})
     land = pipeline.static_land_points(rows, lp)
-    assert land == ["LK_ERI_002"]              # 003 is "land" only on the icy day: ice, not land
-    out = pipeline.lake_temps_from_hrrr(rows, lp, land).set_index("date")
-    d1 = out.loc["2022-01-15"]
-    # 4 C water, ICEC ice (0 C), LAND=1 ice (0 C); fixed land, the station and fh 2 left out
-    assert abs(d1["temp_c"] - 4 / 3) < 1e-3 and abs(d1["ice_frac"] - 2 / 3) < 1e-9 and d1["n_points"] == 3
-    d2 = out.loc["2022-01-16"]
-    assert abs(d2["temp_c"] - 2.0) < 1e-9 and d2["ice_frac"] == 0 and d2["n_points"] == 3
+    assert land == ["LK_ERI_002"]              # 003 is LAND=1 only in one file: unknown, not land
+    out = pipeline.lake_temps_from_hrrr(rows, lp, land).set_index("cycle")
+    assert len(out) == 2                        # one row per cycle, not per day
+    a = out.loc[c1]
+    # 4 C water and ICEC ice (0 C); the LAND=1 water point is left out (not counted as
+    # ice), as are fixed land, the station and fh 2
+    assert abs(a["temp_c"] - 2.0) < 1e-9 and a["ice_frac"] == 0.5 and a["n_points"] == 2
+    assert abs(a["unknown_frac"] - 1 / 3) < 1e-9
+    b = out.loc[c2]
+    assert abs(b["temp_c"] - 2.0) < 1e-9 and b["ice_frac"] == 0 and b["n_points"] == 3
 
 
-def test_lake_final_uses_previous_day_after_midnight():
-    cat = pd.DataFrame({"station": ["ERI"], "onset": [T("2022-01-16 00:30")], "lake_effect": [True],
-                        "n_signals": 3, "recovered": True, "synoptic": False, "onset_tmpc": -3.0,
-                        "event_class": "lake_effect", "strict": False, "label_version": "v1"})
+def _cat(onset):
+    return pd.DataFrame({"station": ["ERI"], "onset": [T(onset)], "lake_effect": [True],
+                         "n_signals": 3, "recovered": True, "synoptic": False, "onset_tmpc": -3.0,
+                         "event_class": "lake_effect", "strict": False, "label_version": "v1"})
+
+
+SEC = pd.DataFrame({"station": ["ERI"], "lake_sector": ["[[250, 290]]"], "lakes": ['["Lake Erie"]']})
+
+
+def test_lake_final_reads_lake_temp_from_the_usable_cycle_only():
     cyc = pd.Timestamp(hrrr.usable_cycle(T("2022-01-16 00:30").to_pydatetime()))
-    assert cyc.date() == pd.Timestamp("2022-01-15").date()
+    assert cyc == T("2022-01-15 23:00")
     pts = pd.DataFrame({"station": ["ERI"], "cycle": [cyc], "TMP:850 mb": [273.15 - 15]})
-    temps = pd.DataFrame({"date": ["2022-01-15"], "lake": ["Lake Erie"], "temp_c": [2.0]})
-    sec = pd.DataFrame({"station": ["ERI"], "lake_sector": ["[[250, 290]]"], "lakes": ['["Lake Erie"]']})
-    out = pipeline.lake_final(cat, pts, temps, sec)
-    assert not out["lake_rule_unknown"].iloc[0] and out["lake_effect_final"].iloc[0]
+    later = cyc + pd.Timedelta(hours=2)        # after the onset: must not be used
+    temps = pd.DataFrame({"cycle": [cyc, later], "lake": ["Lake Erie"] * 2, "temp_c": [2.0, 9.0]})
+    out = pipeline.lake_final(_cat("2022-01-16 00:30"), pts, temps, SEC)
+    assert abs(out["lake_minus_850_c"].iloc[0] - 17.0) < 1e-6 and out["lake_effect_final"].iloc[0]
+    only_later = temps.iloc[[1]]
+    out = pipeline.lake_final(_cat("2022-01-16 00:30"), pts, only_later, SEC)
+    assert out["lake_rule_unknown"].iloc[0]    # no value at the usable cycle -> unknown
+
+
+def test_daily_table_uses_the_cycle_date_not_the_onset_date():
+    cyc = pd.Timestamp(hrrr.usable_cycle(T("2022-01-16 00:30").to_pydatetime()))
+    pts = pd.DataFrame({"station": ["ERI"], "cycle": [cyc], "TMP:850 mb": [273.15 - 15]})
+    temps = pd.DataFrame({"date": ["2022-01-15", "2022-01-16"], "lake": ["Lake Erie"] * 2, "temp_c": [2.0, 9.0]})
+    out = pipeline.lake_final(_cat("2022-01-16 00:30"), pts, temps, SEC)
     assert abs(out["lake_minus_850_c"].iloc[0] - 17.0) < 1e-6
+
+
+def test_final_label_version_pins_the_lake_temperature_method(monkeypatch):
+    v0 = pipeline.final_label_version(["v1"])
+    monkeypatch.setattr(pipeline, "HRRR_LAKE_PRODUCT", "something else")
+    assert pipeline.final_label_version(["v1"]) != v0
 
 
 def test_runner_fetches_only_the_wanted_fields(tmp_path):
