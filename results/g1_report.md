@@ -232,7 +232,7 @@ Rounds 1–3 were used to choose the radar thresholds, so only round 4 is fully 
 Gate G1 is recorded as **failed** in four rounds (0.66, 0.72, 0.70, 0.62). No further fresh round is possible: after round 4, **0 of the 244 strict events** fall outside the storms already judged. Tuning the label again on judged events overfit twice (fresh results 0.85 → 0.70 and 0.87 → 0.62), so it is stopped.
 
 What happens instead:
-1. **Training label:** the radar-confirmed label `de54b82af3517ed3` (244 events). Its measured noise is reported: precision about 0.74–0.79 by the estimate above, and 0.62 on the pre-registered round.
+1. **Training label:** the radar-confirmed label `de54b82af3517ed3` (244 events), now `7ad059cc6034da0c` after the Stage-1 audit fixes below (same 244 strict events). Its measured noise is reported: precision about 0.74–0.79 by the estimate above, and 0.62 on the pre-registered round.
 2. **High-confidence subset, pre-registered now, before any model output:**
    - It is the strict events with fall time ≤ 10 min: 157 events (train 98, calibrate 33, G2 check 26), with hand-checked precision 0.84–0.89.
    - Every headline comparison (G2, the holdout, the live season) is also scored on this subset. Slow-fall event windows are masked: they count as neither hits nor misses.
@@ -241,3 +241,29 @@ What happens instead:
    - The planned final lake rule will extend the lake zone downwind beyond 50 km, as well as adding the lake − 850 hPa test.
    - It is revised in Stage 2 as the plan allows. Its effect on the 222 judged events is reported as in-sample. Results are given for the label with and without it.
 4. The plan's fallback (restrict to lake-shore and PA stations) is not used. The lake-shore stations are where the remaining false alarms are.
+
+## Stage 1 audit (2026-11-27, independent read-only review)
+
+An independent review checked the radar label and the round-4 procedure. It found no error in the crop geometry, the dBZ mapping, the event join, the storm exclusion, the blinding or the G1 arithmetic. It recomputed 8 events from the saved crops and they matched. It found these problems, all now fixed with tests:
+
+1. **Blank composite frames were labelled "no echo."**
+   - IEM sometimes serves a national frame with no echo anywhere (an outage, 2022-02-19 21:30–23:10 UTC).
+   - Such frames are now logged as blank and count as missing radar.
+   - Already-saved all-zero crops were rechecked against the national image: 17 frames were blank, 1 was not.
+   - Effect: 8 events moved from `no_echo` to `radar_missing`. Both classes are not strict, so the strict set is unchanged.
+   - PWM 2022-02-19 23:19 stays `no_echo`: its national frame had echo elsewhere, so a partial outage can't be told apart from no echo.
+2. **Events the Stage-2 lake rule releases would never have become strict.**
+   - The radar test was only computed for station-strict events.
+   - It is now computed for every event that passes all station rules except the lake rule: 388 events, including 35 provisional lake events (20 pass, 9 broad echo, 6 no echo).
+   - The final lake rule now refuses to release an event that has no radar result.
+3. **Holdout radar crops would have been saved with the training crops.** They now go to the holdout folder. No 2025–26 crops existed.
+4. **Smaller fixes:** the national image size is checked, and the label hash is computed once per version instead of once per row.
+
+New label version: `7ad059cc6034da0c`. It is the same 244 strict events as `de54b82af3517ed3`; the hash changed because the radar code changed.
+
+**Caveats the review raised, reported rather than fixed:**
+- **Radar coverage gaps.** Areas outside radar coverage (Canada, the ocean) look the same as "no echo." This biases the 100 km coverage low at border and coast stations (FVE, MLT, BML, MSS), so the broad-shield test rejects less there. It would need a coverage mask.
+- **The judge sees the same composite the label uses,** so hand checks are partly a consistency check. That biases toward passing, yet the round still failed.
+- **Every round-4 event was label-positive,** so blinding hid the event identity but not the class.
+- **31 of the 180 judged events behind the radar thresholds are from 2024–25,** the G2-check winter. The rules allow it, but it is disclosed here.
+- **The label hash covers the code and thresholds, not the saved crops.** If IEM later backfills frames, the same hash could give a different label. The crops are kept with the project.

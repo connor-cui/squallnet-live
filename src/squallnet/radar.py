@@ -50,12 +50,38 @@ def to_dbz(idx: np.ndarray) -> np.ndarray:
     return out
 
 
+NAT_SHAPE = (5400, 12200)          # rows, cols of the national N0Q composite since 8 Aug 2014
+BLANK_LOG = "blank_frames.txt"     # frames served but with no echo anywhere (outages) -> missing
+CLEAR_LOG = "clear_frames.txt"     # all-zero crops whose national frame was checked and has echo
+
+
 def decode(png: bytes) -> np.ndarray:
     from PIL import Image
     im = Image.open(io.BytesIO(png))
     if im.mode != "P":
         raise ValueError(f"expected a paletted N0Q PNG, got mode {im.mode}")
-    return np.asarray(im)
+    arr = np.asarray(im)
+    # Audit fix 2026-11-27: a different size would silently misplace every crop.
+    if arr.shape != NAT_SHAPE:
+        raise ValueError(f"expected an N0Q composite of {NAT_SHAPE}, got {arr.shape}")
+    return arr
+
+
+def _read_times(path: Path) -> set:
+    if not path.exists():
+        return set()
+    return {pd.Timestamp(x.strip().rstrip("Z"), tz="UTC") for x in path.read_text().split() if x.strip()}
+
+
+def _log_time(path: Path, t: pd.Timestamp) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        f.write(f"{t:%Y-%m-%dT%H:%M}Z\n")
+
+
+def blank_frames(root: Path = CROP_DIR) -> set:
+    """Frame times whose national composite was blank (a data outage)."""
+    return _read_times(Path(root) / BLANK_LOG)
 
 
 def crop(arr: np.ndarray, lat: float, lon: float) -> np.ndarray:
@@ -111,8 +137,11 @@ def fetch_crops(client, need: dict, root: Path = CROP_DIR, missing_log: Path | N
     Resumable: frames whose crops all exist are skipped. A 404 is logged as
     missing; any other error raises."""
     import requests
-    n_get = n_miss = 0
+    n_get = n_miss = n_blank = 0
+    blank = blank_frames(root)
     for t, stations in need.items():
+        if t in blank:
+            continue
         todo = [x for x in stations if not crop_path(x[0], t, root).exists()]
         if not todo:
             continue
@@ -123,17 +152,60 @@ def fetch_crops(client, need: dict, root: Path = CROP_DIR, missing_log: Path | N
             if e.response is not None and e.response.status_code == 404:
                 n_miss += 1
                 if missing_log is not None:
-                    with open(missing_log, "a") as f:
-                        f.write(f"{t:%Y-%m-%dT%H:%M}Z\n")
+                    _log_time(Path(missing_log), t)
                 continue
             raise
+        if not arr.any():
+            # Audit fix 2026-11-27: a served-but-blank national frame is an outage,
+            # not "no echo"; record it and save no crops (features -> missing).
+            n_blank += 1
+            _log_time(Path(root) / BLANK_LOG, t)
+            continue
         n_get += 1
         for s, lat, lon in todo:
             p = crop_path(s, t, root)
             p.parent.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(p, idx=crop(arr, lat, lon))
         del arr
-    return {"frames_downloaded": n_get, "frames_missing": n_miss}
+    return {"frames_downloaded": n_get, "frames_missing": n_miss, "frames_blank": n_blank}
+
+
+def recheck_blank(client, need: dict, root: Path = CROP_DIR) -> dict:
+    """For crops saved before the blank-frame check: where every saved crop of a
+    frame is all zero, download the national frame once and log it as blank
+    (outage) or clear (real absence of echo near those stations)."""
+    root = Path(root)
+    done = blank_frames(root) | _read_times(root / CLEAR_LOG)
+    n_blank = n_clear = 0
+    for t, stations in need.items():
+        if t in done:
+            continue
+        paths = [crop_path(s, t, root) for s, _, _ in stations]
+        paths = [p for p in paths if p.exists()]
+        if not paths or any(np.load(p)["idx"].any() for p in paths):
+            continue
+        arr = decode(client.get(URL.format(t=t)).content)
+        if arr.any():
+            n_clear += 1
+            _log_time(root / CLEAR_LOG, t)
+        else:
+            n_blank += 1
+            _log_time(root / BLANK_LOG, t)
+        del arr
+    return {"rechecked_blank": n_blank, "rechecked_clear": n_clear}
+
+
+def candidates(catalog: pd.DataFrame) -> pd.DataFrame:
+    """Events that pass every station rule except the lake rule. The radar test
+    is computed for all of them, so an event the Stage-2 lake rule releases
+    already has its radar result (audit fix 2026-11-27)."""
+    from .label import LabelParams
+    p = LabelParams()
+    c = catalog
+    warm = c["warm"].astype(bool) if "warm" in c.columns else False
+    pre = (c["n_signals"] >= p.min_signals) & c["recovered"].astype(bool) \
+        & ~c["synoptic"].astype(bool) & ~warm
+    return c[pre | c["strict"].astype(bool)]
 
 
 def event_features(events: pd.DataFrame, coords: dict, root: Path = CROP_DIR,
@@ -141,13 +213,15 @@ def event_features(events: pd.DataFrame, coords: dict, root: Path = CROP_DIR,
     """One row per event: features at each offset, named e.g. 'cov100_0', 'stn_max_dbz_m30'.
     Missing crops give NaN."""
     rows = []
+    blank = blank_frames(root)
     for s, on in zip(events["station"], events["onset"]):
         lat, _ = coords[s]
         row = {"station": s, "onset": on}
         for off in offsets:
             tag = f"m{-off}" if off < 0 else (f"p{off}" if off > 0 else "0")
-            p = crop_path(s, frame_time(on, off), root)
-            if p.exists():
+            t = frame_time(on, off)
+            p = crop_path(s, t, root)
+            if p.exists() and t not in blank:
                 f = crop_features(np.load(p)["idx"], lat)
             else:
                 f = {"stn_max_dbz": np.nan, **{f"cov{r}": np.nan for r in (10, 25, 50, 100)}}
@@ -207,18 +281,24 @@ def apply_radar_rule(catalog: pd.DataFrame, feats: pd.DataFrame,
     cov10 = np.array([f["cov10_0"].get(k, np.nan) for k in key], float)
     cov100 = np.array([f["cov100_0"].get(k, np.nan) for k in key], float)
     c["radar_cov10_0"], c["radar_cov100_0"] = cov10, cov100
+    was = c["strict"].astype(bool).to_numpy()
+    # Tested = has a feature row; station-strict events are always treated as tested.
+    tested = np.array([k in f.index for k in key], bool) | was
     missing = np.isnan(cov10) | np.isnan(cov100)
     no_echo = ~missing & (cov10 < rule.min_cov10)
     broad = ~missing & (cov100 > rule.max_cov100)
     ok = ~missing & ~no_echo & ~broad
+    # Precedence as before the audit fix: broad shield over no echo.
+    rcls = np.where(~tested, "untested", np.where(missing, "radar_missing",
+                    np.where(broad, "broad_echo", np.where(no_echo, "no_echo", "ok"))))
+    c["radar_class"] = rcls          # audit fix 2026-11-27: kept for the Stage-2 lake rule
     c["radar_ok"] = ok
-    was = c["strict"].astype(bool).to_numpy()
     c["strict"] = was & ok
     cls = c["event_class"].to_numpy(object).copy()
-    cls[was & missing] = "radar_missing"
-    cls[was & no_echo] = "no_echo"
-    cls[was & broad] = "broad_echo"
+    rej = was & ~ok
+    cls[rej] = rcls[rej]
     c["event_class"] = cls
     c["station_label_version"] = c["label_version"]
-    c["label_version"] = [radar_label_version(v, rule) for v in c["station_label_version"]]
+    vers = {v: radar_label_version(v, rule) for v in c["station_label_version"].unique()}
+    c["label_version"] = c["station_label_version"].map(vers)
     return c

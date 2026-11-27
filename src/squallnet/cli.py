@@ -188,10 +188,16 @@ def cmd_radar_label(a):
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
     coords = {s: (la, lo) for s, la, lo in zip(st["station"], st["lat"], st["lon"])}
     strict = cat[cat["strict"].astype(bool)]
-    need = radar.needs(strict, coords)
-    got = radar.fetch_crops(PoliteClient(pause_s=2.5), need,
-                            missing_log=radar.CROP_DIR / "missing_frames.txt")
-    feats = radar.event_features(strict, coords)
+    # Audit fixes 2026-11-27: test every event that passes the station rules except
+    # the lake rule (the Stage-2 lake rule may release some); recheck all-zero crops
+    # for blank (outage) frames; holdout crops stay in the holdout folder.
+    tested = radar.candidates(cat)
+    root = (config.HOLDOUT / "radar_crops") if a.holdout else radar.CROP_DIR
+    need = radar.needs(tested, coords)
+    client = PoliteClient(pause_s=2.5)
+    got = radar.fetch_crops(client, need, root=root, missing_log=root / "missing_frames.txt")
+    got.update(radar.recheck_blank(client, need, root=root))
+    feats = radar.event_features(tested, coords, root=root)
     out = radar.apply_radar_rule(cat, feats)
     if a.holdout or a.live:
         tc = pd.read_parquet(config.PROCESSED / "catalog.parquet")
@@ -204,7 +210,10 @@ def cmd_radar_label(a):
         return
     print(json.dumps({"frames": got, "station_strict": int(len(strict)),
                       "strict": int(out["strict"].sum()),
-                      "rejected": out.loc[strict.index, "event_class"].value_counts().to_dict(),
+                      "station_strict_classes": out.loc[strict.index, "event_class"].value_counts().to_dict(),
+                      "radar_tested": int(len(tested)),
+                      "lake_candidates_radar": out.loc[tested.index.difference(strict.index),
+                                                       "radar_class"].value_counts().to_dict(),
                       "label_version": sorted(out["label_version"].unique().tolist())}, indent=2))
 
 

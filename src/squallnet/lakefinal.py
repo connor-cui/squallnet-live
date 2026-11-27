@@ -36,18 +36,28 @@ def apply_final_rule(catalog: pd.DataFrame, t850_c: pd.Series, lake_sfc_c: pd.Se
     t0 = c["onset_tmpc"].to_numpy(float)
     warm = np.isnan(t0) | (t0 > p.warm_onset_c)
     c["warm"] = warm
-    strict = (c["n_signals"] >= p.min_signals) & c["recovered"].astype(bool) \
+    station_strict = (c["n_signals"] >= p.min_signals) & c["recovered"].astype(bool) \
         & ~c["synoptic"].astype(bool) & ~final & ~warm
+    strict = station_strict
     # Radar-confirmed label (added 2026-11-26, G1 round 4): keep the radar test.
-    radar_ok = c["radar_ok"].astype(bool) if "radar_ok" in c.columns else True
-    strict = strict & radar_ok
+    # Audit fix 2026-11-27: an event this rule releases from the lake class must
+    # already have a radar result; its rejection class is the radar class.
+    radar = "radar_ok" in c.columns
+    if radar:
+        if "radar_class" not in c.columns:
+            raise ValueError("catalog predates the radar_class column; rerun `radar-label`")
+        rcls = c["radar_class"].to_numpy(object)
+        untested = station_strict.to_numpy() & (rcls == "untested")
+        if untested.any():
+            raise ValueError(f"{int(untested.sum())} events released by the lake rule have no radar "
+                             "result; rerun `radar-label` on the station catalog")
+        strict = strict & c["radar_ok"].astype(bool)
     c["strict"] = strict.astype(bool)
     c["warning_eligible"] = ~final & c["recovered"].astype(bool) & (c["onset_tmpc"] <= p.freezing_c)
     cls = np.where(final, "lake_effect", np.where(c["synoptic"].astype(bool), "synoptic",
                    np.where(warm, "warm", np.where(strict, "squall", "other"))))
-    if "radar_ok" in c.columns:   # station-strict events the radar test rejected keep their radar class
-        prev = c["event_class"].to_numpy(object)
-        keep = np.isin(prev, ["no_echo", "broad_echo", "radar_missing"]) & (cls == "other")
-        cls = np.where(keep, prev, cls)
+    if radar:   # station-strict events the radar test rejected get their radar class
+        rej = station_strict.to_numpy() & ~strict.to_numpy()
+        cls = np.where(rej, rcls, cls)
     c["event_class"] = cls
     return c

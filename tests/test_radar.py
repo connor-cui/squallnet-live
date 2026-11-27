@@ -113,3 +113,84 @@ def test_lake_final_keeps_the_radar_test():
     fin = apply_final_rule(out, nan, nan)
     assert list(fin["strict"]) == [True, False, False, False, False]
     assert list(fin["event_class"])[:4] == ["squall", "no_echo", "radar_missing", "radar_missing"]
+
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md: Stage-1 audit fixes.
+def test_blank_national_frame_is_missing_not_no_echo(tmp_path):
+    blank = _png(np.zeros((5400, 12200), np.uint8))
+
+    class C:
+        def get(self, url):
+            return type("R", (), {"content": blank})()
+
+    ev = pd.DataFrame({"station": ["DET"], "onset": pd.to_datetime(["2022-02-19 21:31"], utc=True)})
+    coords = {"DET": (42.41, -83.01)}
+    out = radar.fetch_crops(C(), radar.needs(ev, coords, offsets=(0,)), root=tmp_path)
+    assert out["frames_blank"] == 1 and out["frames_downloaded"] == 0
+    assert not any(tmp_path.rglob("*.npz"))
+    assert pd.Timestamp("2022-02-19 21:30", tz="UTC") in radar.blank_frames(tmp_path)
+    f = radar.event_features(ev, coords, root=tmp_path, offsets=(0,))
+    cat = pd.DataFrame({"station": ["DET"], "onset": ev["onset"], "strict": [True],
+                        "event_class": ["squall"], "label_version": "v1"})
+    assert radar.apply_radar_rule(cat, f)["event_class"].iloc[0] == "radar_missing"
+
+
+def test_recheck_marks_old_all_zero_crops_blank_or_clear(tmp_path):
+    t_blank, t_clear = pd.Timestamp("2022-02-19 21:30", tz="UTC"), pd.Timestamp("2022-02-20 21:30", tz="UTC")
+    for t in (t_blank, t_clear):
+        p = radar.crop_path("DET", t, tmp_path); p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(p, idx=np.zeros((400, 560), np.uint8))
+    echo = np.zeros((5400, 12200), np.uint8); echo[10, 10] = 100
+    pngs = {"202202192130": _png(np.zeros((5400, 12200), np.uint8)), "202202202130": _png(echo)}
+
+    class C:
+        calls = 0
+        def get(self, url):
+            C.calls += 1
+            return type("R", (), {"content": next(v for k, v in pngs.items() if k in url)})()
+
+    need = {t_blank: [("DET", 42.41, -83.01)], t_clear: [("DET", 42.41, -83.01)]}
+    assert radar.recheck_blank(C(), need, root=tmp_path) == {"rechecked_blank": 1, "rechecked_clear": 1}
+    radar.recheck_blank(C(), need, root=tmp_path)            # already decided -> no new downloads
+    assert C.calls == 2
+    ev = pd.DataFrame({"station": ["DET", "DET"], "onset": [t_blank, t_clear]})
+    f = radar.event_features(ev, {"DET": (42.41, -83.01)}, root=tmp_path, offsets=(0,))
+    assert np.isnan(f.loc[0, "cov10_0"]) and f.loc[1, "cov10_0"] == 0.0
+
+
+def test_decode_rejects_wrong_size():
+    import pytest
+    with pytest.raises(ValueError):
+        radar.decode(_png(np.zeros((100, 100), np.uint8)))
+
+
+def _lake_cat():
+    c = _cat()
+    c["warm"] = False
+    c.loc[3, ["strict", "lake_effect", "event_class"]] = [False, True, "lake_effect"]   # D: lake, else strict
+    c.loc[2, ["strict", "lake_effect", "event_class"]] = [False, True, "lake_effect"]   # C: lake, else strict
+    return c
+
+
+def test_candidates_include_events_blocked_only_by_the_lake_rule():
+    got = radar.candidates(_lake_cat())
+    assert list(got["station"]) == ["A", "B", "C", "D"]          # E (synoptic) is not tested
+
+
+def test_lake_rule_release_uses_the_radar_result():
+    from squallnet.lakefinal import apply_final_rule
+    import pytest
+    cat = _lake_cat()
+    feats = pd.DataFrame({"station": ["A", "B", "C", "D"], "onset": cat["onset"][:4],
+                          "cov10_0": [0.5, 0.05, 0.5, 0.5], "cov100_0": [0.2, 0.1, 0.2, 0.9]})
+    out = radar.apply_radar_rule(cat, feats)
+    assert list(out["radar_class"]) == ["ok", "no_echo", "ok", "broad_echo", "untested"]
+    assert list(out["event_class"])[2:4] == ["lake_effect", "lake_effect"]     # still lake before Stage 2
+    cold = pd.Series([np.nan, np.nan, -20.0, -20.0, np.nan]); lake = pd.Series([np.nan, np.nan, 0.0, 0.0, np.nan])
+    fin = apply_final_rule(out, cold * 0 + 0.0, lake * 0 + 0.0)               # dT = 0 < 13 -> C, D released
+    assert list(fin["strict"]) == [True, False, True, False, False]
+    assert list(fin["event_class"]) == ["squall", "no_echo", "squall", "broad_echo", "synoptic"]
+    # a released event that was never radar-tested is refused, not silently made a negative
+    only_ab = radar.apply_radar_rule(cat, feats.iloc[:2])
+    with pytest.raises(ValueError):
+        apply_final_rule(only_ab, cold * 0 + 0.0, lake * 0 + 0.0)
