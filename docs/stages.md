@@ -91,7 +91,7 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
   **Stage 2 progress (2026-11-27):**
   - Lake zone extended to a 100 km reach with a 0.3 wind cut (`results/stage2_lake_zone.md`, in-sample guide). Label `a6444211365bb0e8`: 225 strict events (train 130, calibrate 44, G2 check 51); fast-fall subset 147.
   - GLSEA unreachable; the final lake rule uses HRRR's lake surface temperature instead (plan section 5).
-  - Final lake rule applied and audited (`results/stage2_lake_final.md`): 139 lake-effect events, 0 unknown; **237 strict events** (train 134, calibrate 47, G2 check 56; 153 fast-fall), label `final-df7aa4e7ceb3`, **frozen 2026-11-27** (`docs/label_freeze.md`, tag `label-final`).
+  - Final lake rule applied and audited (`results/stage2_lake_final.md`): 139 lake-effect events, 0 unknown; **237 strict events** (train 134, calibrate 47, G2 check 56; 153 fast-fall), label `final-df7aa4e7ceb3`, **frozen 2026-11-27** (`docs/label_freeze.md`, tag `label-final`). Day sample drawn (seed 20261127): 84 event + 200 other days, 27,264 HRRR files (~744 GB to fetch).
   - Details are in `results/g1_report.md`.
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)

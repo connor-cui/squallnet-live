@@ -62,3 +62,7 @@ The fast-fall subset is the pre-registered high-confidence subset (`docs/plan.md
 - Any change to the label needs a dated `notebook.md` entry with the reason, and results are reported for both versions.
 - The 2025–26 holdout winter and the live 2026–27 season are labeled with exactly this definition. For the live season, run `lake-tasks --live` after it ends.
 - Known limits, reported with the results: the label noise above; HRRR lake temperatures in place of GLSEA (unverified against it); the lake-zone choice and G1 verdicts include G2-check-winter events.
+
+## Training day sample (drawn after the freeze, 2026-11-27)
+
+`python -m squallnet.cli sample-days --seed 20261127` (seed = the freeze date, fixed before the draw; 40 non-event days per winter, plan default): 84 event days + 200 sampled days → `data/processed/day_sample.csv`. `hrrr-tasks` then lists 27,264 HRRR files (`data/processed/hrrr_tasks.csv`, about 27 MB each to fetch).
