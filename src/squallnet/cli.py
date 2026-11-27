@@ -150,7 +150,10 @@ def cmd_catalog(a):
                         allow_holdout=a.holdout)
     if a.holdout or a.live:   # holdout and live winters carry the SAME (frozen) label as training
         train_cat = config.PROCESSED / "catalog.parquet"
-        v_train = set(pd.read_parquet(train_cat)["label_version"]) if train_cat.exists() else set()
+        tc = pd.read_parquet(train_cat) if train_cat.exists() else pd.DataFrame()
+        # after radar-label the training catalog keeps the station-only hash separately
+        vcol = "station_label_version" if "station_label_version" in tc.columns else "label_version"
+        v_train = set(tc[vcol]) if len(tc) else set()
         if len(cat) and set(cat["label_version"]) != v_train:
             raise SystemExit("holdout label_version differs from the training catalog: label, "
                              "calibration or lake table changed since the freeze")
@@ -167,6 +170,42 @@ def cmd_catalog(a):
     else:
         print(f"{len(cat)} onsets, {int(cat['strict'].sum()) if len(cat) else 0} strict -> {out}")
         print("candidate rejections:", json.dumps(dict(stats)))
+
+
+def cmd_radar_label(a):
+    """Radar-confirmed label (G1 round 4): fetch composite crops for station-strict
+    events, apply radar.RadarRule, rewrite the catalog. The station-only catalog
+    is kept as catalog*_station.parquet. AI-assisted (Claude), 2026-11-26."""
+    from . import radar
+    from .netclient import PoliteClient
+    _holdout_banner(a)
+    base = _base(a)
+    sfx = "_live" if a.live else ""
+    path = base / f"catalog{sfx}.parquet"
+    cat = pd.read_parquet(path)
+    if "station_label_version" in cat.columns:
+        raise SystemExit(f"{path.name} already has the radar rule; rebuild it with `catalog` first")
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    coords = {s: (la, lo) for s, la, lo in zip(st["station"], st["lat"], st["lon"])}
+    strict = cat[cat["strict"].astype(bool)]
+    need = radar.needs(strict, coords)
+    got = radar.fetch_crops(PoliteClient(pause_s=2.5), need,
+                            missing_log=radar.CROP_DIR / "missing_frames.txt")
+    feats = radar.event_features(strict, coords)
+    out = radar.apply_radar_rule(cat, feats)
+    if a.holdout or a.live:
+        tc = pd.read_parquet(config.PROCESSED / "catalog.parquet")
+        if len(out) and set(out["label_version"]) != set(tc["label_version"]):
+            raise SystemExit("radar label_version differs from the training catalog")
+    cat.to_parquet(base / f"catalog{sfx}_station.parquet", index=False)
+    out.to_parquet(path, index=False)
+    if a.holdout:
+        print(f"holdout radar label written -> {path} (counts not shown, on purpose)")
+        return
+    print(json.dumps({"frames": got, "station_strict": int(len(strict)),
+                      "strict": int(out["strict"].sum()),
+                      "rejected": out.loc[strict.index, "event_class"].value_counts().to_dict(),
+                      "label_version": sorted(out["label_version"].unique().tolist())}, indent=2))
 
 
 def cmd_g1(a):
@@ -515,6 +554,9 @@ def main(argv=None):
     p.add_argument("--stations", nargs="*"); p.add_argument("--holdout", **hold)
     p.add_argument("--live", action="store_true", help="the live 2026-27 winter -> catalog_live.parquet")
     p.set_defaults(f=cmd_catalog)
+    p = sub.add_parser("radar-label", help="apply the radar-confirmed label to the catalog (after `catalog`)")
+    p.add_argument("--holdout", **hold)
+    p.add_argument("--live", action="store_true"); p.set_defaults(f=cmd_radar_label)
     sub.add_parser("g1-report").set_defaults(f=cmd_g1)
     p = sub.add_parser("handcheck")
     p.add_argument("--n", type=int, default=150, help="queue size, drawn once; G1 uses the first 50")

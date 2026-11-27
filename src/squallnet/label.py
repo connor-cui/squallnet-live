@@ -34,7 +34,11 @@ class LabelParams:
     # onset), must be <= max_fall_min. Pooled over 88 judged events, falls of
     # <= 10 min were real squalls 85% of the time vs 73% overall
     # (results/g1_report.md). This is the quantity that analysis measured.
-    max_fall_min: int = 10
+    # 2026-11-27: set back to 30 (= drop_window_min, i.e. no extra limit). On the
+    # fresh round-3 draw the rule gave 0.70, not 0.85; with the radar-confirmed
+    # label (radar.RadarRule) precision on the judged events is ~0.87-0.89 for
+    # every limit from 10 to 30 min, and 10 min leaves too few events (157).
+    max_fall_min: int = 30
     # CHOICE: "clear before" must persist, not be a one-minute spike: at least
     # hi_persist_count of the hi_persist_min minutes ending at the drop start
     # have vis >= hi_vis.

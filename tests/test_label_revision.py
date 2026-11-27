@@ -60,7 +60,8 @@ def test_slow_fall_is_rejected_as_slow_fall():
     cands = label.find_onsets(df, label.LabelParams())
     assert len(cands) == 1 and (cands[0][1] - cands[0][0]) > pd.Timedelta(minutes=10)
     stats = __import__("collections").Counter()
-    assert label.label_station(df, "TST", stats=stats).empty
+    # the default limit became 30 min on 2026-11-27 (radar label); test the mechanism at 10
+    assert label.label_station(df, "TST", label.LabelParams(max_fall_min=10), stats=stats).empty
     assert stats["slow_fall"] == 1 and stats["prior_snow"] == 0
     # with the rule switched off it would have been a strict event
     ev = label.label_station(df, "TST", label.LabelParams(max_fall_min=30))

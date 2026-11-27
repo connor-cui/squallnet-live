@@ -38,9 +38,16 @@ def apply_final_rule(catalog: pd.DataFrame, t850_c: pd.Series, lake_sfc_c: pd.Se
     c["warm"] = warm
     strict = (c["n_signals"] >= p.min_signals) & c["recovered"].astype(bool) \
         & ~c["synoptic"].astype(bool) & ~final & ~warm
+    # Radar-confirmed label (added 2026-11-26, G1 round 4): keep the radar test.
+    radar_ok = c["radar_ok"].astype(bool) if "radar_ok" in c.columns else True
+    strict = strict & radar_ok
     c["strict"] = strict.astype(bool)
     c["warning_eligible"] = ~final & c["recovered"].astype(bool) & (c["onset_tmpc"] <= p.freezing_c)
     cls = np.where(final, "lake_effect", np.where(c["synoptic"].astype(bool), "synoptic",
                    np.where(warm, "warm", np.where(strict, "squall", "other"))))
+    if "radar_ok" in c.columns:   # station-strict events the radar test rejected keep their radar class
+        prev = c["event_class"].to_numpy(object)
+        keep = np.isin(prev, ["no_echo", "broad_echo", "radar_missing"]) & (cls == "other")
+        cls = np.where(keep, prev, cls)
     c["event_class"] = cls
     return c

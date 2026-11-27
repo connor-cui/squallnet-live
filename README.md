@@ -48,11 +48,12 @@ $env:PYTHONPATH = "src"; $py = "D:\claude\venvs\squallnet\Scripts\python.exe"
 & $py -m squallnet.cli vis-calibrate --station ERI --month 2022-01  # -> data/processed/vis_calibration.json
 & $py -m squallnet.cli sectors --lakes <lakes.geojson>              # -> data/processed/lake_sectors.csv
 & $py -m squallnet.cli catalog                                     # -> data/processed/catalog.parquet
+& $py -m squallnet.cli radar-label                                 # radar-confirmed label (IEM composite crops, throttled)
 & $py -m squallnet.cli handcheck --seed <your seed>                 # -> data/processed/handcheck.csv
 & $py -m squallnet.cli g1-report                                   # Gate G1 evidence
 ```
 
-Order matters: `download` → `vis-calibrate` → `sectors` → `catalog`. For `sectors`, download a lake-outline GeoJSON yourself (for example Natural Earth 10m lakes) and write its source and date in `notebook.md`. Run the tests with `& $py -m pytest tests -q`.
+Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `radar-label`. For `sectors`, download a lake-outline GeoJSON yourself (for example Natural Earth 10m lakes) and write its source and date in `notebook.md`. Run the tests with `& $py -m pytest tests -q`.
 
 ## Stage 2 commands (Connor runs these, after Gate G1)
 
@@ -104,12 +105,13 @@ Weekly, about 5 days behind (the IEM 1-minute data lags):
 ```powershell
 & $py -m squallnet.cli download --winters 2026                                  # new 1-minute data
 & $py -m squallnet.cli catalog --live                                           # -> catalog_live.parquet (frozen label)
+& $py -m squallnet.cli radar-label --live
 & $py -m squallnet.cli lake-final --live --hrrr-archive <live-data>/live/archive/hrrr --lake-temps <lake_temps.csv>
 & $py -m squallnet.cli live-score --start 2026-12-15 --end <date> --model-dir models/frozen --log-dir <live-data>/live/log live/log_laptop `
     --catalog data/processed/catalog_live_final.parquet --coverage data/processed/onemin_coverage_live.parquet `
     --g2-report results/tables/g2_attempt1.json --lamp-dir <live-data>/live/archive/lamp
 ```
-Once, for the held-out 2025–26 winter: run `download --winters 2025`, `metar-download --winters 2025`, then `catalog --holdout`, `lake-tasks --holdout`, the Colab notebook with `HOLDOUT = True`, `lake-final --holdout`, `sample-days --holdout --seed <seed>`, `hrrr-tasks --holdout`, the notebook again, and `build-features --holdout`. Finally `holdout-score --model-dir models/frozen --g2-report results/tables/g2_attempt1.json`. It runs once and refuses a second time. Don't open the holdout files before that.
+Once, for the held-out 2025–26 winter: run `download --winters 2025`, `metar-download --winters 2025`, then `catalog --holdout`, `radar-label --holdout`, `lake-tasks --holdout`, the Colab notebook with `HOLDOUT = True`, `lake-final --holdout`, `sample-days --holdout --seed <seed>`, `hrrr-tasks --holdout`, the notebook again, and `build-features --holdout`. Finally `holdout-score --model-dir models/frozen --g2-report results/tables/g2_attempt1.json`. It runs once and refuses a second time. Don't open the holdout files before that.
 
 For the holdout's NWS comparison, give `holdout-score` the IEM warning archive for 2025–26 (`--warnings <sbw.geojson>`). That way everything is computed in its one run.
 

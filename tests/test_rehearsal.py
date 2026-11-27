@@ -116,6 +116,25 @@ def run(*argv):
     cli.main(list(argv))
 
 
+def fake_radar(monkeypatch, tmp):
+    """Radar-label step without network: every needed crop gets a narrow echo
+    blob at the station (passes the radar rule)."""
+    from squallnet import radar
+    monkeypatch.setattr(radar, "CROP_DIR", tmp / "radar_crops")
+
+    def fetch(client, need, root=None, missing_log=None):
+        for t, sts in need.items():
+            for s, lat, lon in sts:
+                c = np.zeros((400, 560), np.uint8); c[180:221, 260:301] = 120
+                p = radar.crop_path(s, t, radar.CROP_DIR); p.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(p, idx=c)
+        return {"frames_downloaded": len(need), "frames_missing": 0}
+    monkeypatch.setattr(radar, "fetch_crops", fetch)
+    _orig = radar.event_features
+    monkeypatch.setattr(radar, "event_features", lambda ev, coords, root=None, offsets=radar.OFFSETS:
+                        _orig(ev, coords, root=radar.CROP_DIR, offsets=offsets))
+
+
 def test_full_dress_rehearsal(project, capsys, monkeypatch):
     P = config.PROCESSED
     STATIONS.to_csv(P / "stations_v1.csv", index=False)
@@ -129,7 +148,10 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     # ---- Stage 1 ----
     events = {w: write_onemin(w, config.RAW_1MIN) for w in (2020, 2021, 2022, 2023, 2024)}
     run("catalog")
+    fake_radar(monkeypatch, project)
+    run("radar-label")
     cat = pd.read_parquet(P / "catalog.parquet")
+    assert "radar_ok" in cat.columns
     assert cat["strict"].sum() >= 40, cat["event_class"].value_counts()
     assert (cat.loc[cat.station == "AAA", "event_class"] == "lake_effect").all()
     run("g1-report")
@@ -192,6 +214,7 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
 
     # ---- Stage 4: weekly live scoring ----
     run("catalog", "--live")
+    run("radar-label", "--live")
     run("lake-final", "--live", "--hrrr-archive", str(project / "live_data" / "archive" / "hrrr"),
         "--lake-temps", str(project / "lake_temps.csv"))
     lf = pd.read_parquet(P / "catalog_live_final.parquet")
@@ -205,6 +228,7 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     ev25 = write_onemin(2025, download.raw_dir_for(2025))
     assert str(download.raw_dir_for(2025)).startswith(str(config.HOLDOUT))
     run("catalog", "--holdout")
+    run("radar-label", "--holdout")
     run("lake-tasks", "--holdout")
     hl = pd.read_csv(config.HOLDOUT / "lake_hrrr_tasks.csv", parse_dates=["cycle"])
     (config.HOLDOUT / "hrrr_points").mkdir(exist_ok=True)

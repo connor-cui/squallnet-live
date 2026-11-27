@@ -62,3 +62,43 @@ Round 2 failed G1 (36/50; `results/g1_report.md`). Changes:
 - **Label version:** the hash now also covers the 1-minute parsing, visibility, lake-sector and catalog code.
 
 If G1 fails again, the report gives all three rounds. Further revisions need a new dated note here before any new verdicts.
+
+## Round 4: radar-confirmed label (written 2026-11-26, before any radar features were computed)
+
+Round 3 failed G1 (35/50; `results/g1_report.md`). The fast-fall rule's in-sample 0.85 dropped to 0.70 on fresh events. The false alarms (broad shields, lake bands that stay put, fog with no echo) look like squalls at the station. They are only distinguishable on radar. Connor delegated the choice ("do whatever's best"), and the radar-confirmed label was chosen.
+
+**Radar data:**
+- IEM N0Q national composite PNG, 0.005° grid (EPSG:4326), upper-left corner 126°W, 50°N.
+- Pixel index 0 means no echo; otherwise dBZ = 0.5 × index − 32.5.
+- Checked 2026-11-26 against IEM's mosaic docs, a `.wld` file, and the palette colours.
+
+**Procedure, fixed now:**
+1. Radar features are computed for each candidate at a few fixed times relative to onset. They describe:
+   - echo at the station;
+   - echo coverage in a ring around it;
+   - echo before and after onset.
+2. **Development set:** the 180 events already judged in rounds 1–3. Some of these were used to design earlier rules, so they are only used to *choose* the radar rule and its thresholds. Station-label settings may be re-chosen on the same set, from options already tried: fall-time limit 10 or 30 min, and synoptic limit 60 min.
+3. The chosen rule is written in code, hashed into `label_version`, and recorded here with a dated note **before** the round-4 draw.
+4. **Round 4** works like round 3:
+   - G1 events only, seed 20261129;
+   - every event within ±3 h and 500 km of any event judged in rounds 1–3 is excluded;
+   - radar checked at all five panel times;
+   - the same verdict criteria;
+   - the panels stay blind (no radar-feature numbers on them).
+5. G1 passes only on round 4: ≥ 40/50 and ≥ 200 strict events. Development-set numbers are reported, but they never count toward the gate.
+
+**Rule fixed 2026-11-27, before the round-4 catalog or draw:**
+- **Station label:** the fall-time limit goes back to 30 minutes (`max_fall_min = 30`, the full drop window). Synoptic limit 60 min; warm rule unchanged.
+- **Radar rule** (`radar.RadarRule`): a station-strict event stays strict only if, in the composite frame at onset:
+  - echo (≥ 10 dBZ) covers at least 15% of the 10 km disk around the station, which rejects no-echo events (class `no_echo`); and
+  - echo covers at most 40% of the 100 km disk, which rejects broad shields (class `broad_echo`).
+  - Missing radar at onset means the event is not strict (class `radar_missing`).
+- **Development-set numbers** (in-sample, 143 judged events that are strict under the 30-minute station label):
+  - the radar rule keeps 105, at precision 0.867;
+  - the thresholds sit on a plateau: 0.15–0.20 and 0.35–0.50 give similar results;
+  - checked on a round they weren't chosen on, the rule gives 0.80–1.00, and round 3 (the hardest) gives 0.81.
+- **Considered and not used:**
+  - an echo-motion measure (shift between −30 min and onset), which barely helped, because cells in lake bands move along the band;
+  - a 10-minute fall limit, which kept no extra precision with radar and left too few events.
+- **Expected result:** about 244 strict events.
+- **Round-4 caveat:** the remaining false alarms in the dev set are lake bands and bands that don't pass the station. Round 4 could still fall short of 80%.
