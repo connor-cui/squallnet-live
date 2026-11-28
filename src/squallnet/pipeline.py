@@ -249,8 +249,8 @@ def features_path(winter: int) -> Path:
 # ---------- training ---------------------------------------------------------
 def train_all(cfg=None, seed: int = 0, log=print) -> dict:
     """Train SquallNet + LightGBM on train winters; early stopping and
-    isotonic calibration on the calibration winter. Never touches 2024 or 2025."""
-    from .evaluate import IsotonicCalibrator
+    Platt calibration on the calibration winter. Never touches 2024 or 2025."""
+    from .evaluate import PlattCalibrator
     from .gbm import GBM
     from .model import ModelConfig, fit
     cfg = cfg or ModelConfig(seed=seed)
@@ -259,8 +259,8 @@ def train_all(cfg=None, seed: int = 0, log=print) -> dict:
     ca = pd.read_parquet(paths[-1])
     m = fit(tr, ca, cfg, log=log)
     g = GBM(seed=seed).fit(tr, ca)
-    cal_m = IsotonicCalibrator().fit(m.predict(ca), ca)
-    cal_g = IsotonicCalibrator().fit(g.predict(ca), ca)
+    cal_m = PlattCalibrator().fit(m.predict(ca), ca)
+    cal_g = PlattCalibrator().fit(g.predict(ca), ca)
     out = config.MODELS / f"v1_{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"
     out.mkdir(parents=True, exist_ok=True)
     sha = m.save(out / "squallnet.pt")
@@ -293,49 +293,52 @@ def score_frame(df: pd.DataFrame, m, g, cals) -> pd.DataFrame:
     for h in dataset.HORIZONS:
         d[f"model_p{h}"] = pm[f"p_{h}"].to_numpy()
         d[f"gbm_p{h}"] = pg[f"p_{h}"].to_numpy()
-    d["ssp_score_1h"] = d["ssp_max_1h"]
-    d["hrrr_vis_score_1h"] = -d["hrrr_vis_min_1h"]
-    d["persist_score"] = -d["persist_vis_min_60"]
-    return d
+    from .evaluate import add_baseline_scores
+    return add_baseline_scores(d)
 
 
 def g2_report(model_dir: Path, attempt: int, n_boot: int = 1000, seed: int = 0) -> dict:
     """Gate G2: at 60 min, thresholds from 2023-24 (max CSI), CSI on 2024-25.
     Refuses to overwrite an attempt (G2 allows at most two)."""
-    from .evaluate import brier, diebold_mariano, g2_compare, lead_times
+    from .evaluate import diebold_mariano, g2_compare
     if attempt not in (1, 2):
         raise SystemExit("G2 allows at most two attempts (stages.md)")
     out = config.RESULTS / "tables" / f"g2_attempt{attempt}.json"
     if out.exists():
         raise SystemExit(f"{out} exists: attempt {attempt} was already used. G2 allows two attempts.")
+    # every G2 run is logged before it is computed, saved or not (audit 2026-11-27)
+    (config.RESULTS / "tables").mkdir(parents=True, exist_ok=True)
+    with open(config.RESULTS / "tables" / "g2_runs.log", "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} attempt={attempt} "
+                f"model_dir={model_dir} sha256={_sha(Path(model_dir) / 'squallnet.pt')}\n")
     m, g, cals = load_bundle(model_dir)
     cal_p = features_path(config.SPLITS["calibrate"][0])
     ev_p = features_path(config.SPLITS["g2_check"][0])
     ca = score_frame(pd.read_parquet(cal_p), m, g, cals)
     ev = score_frame(pd.read_parquet(ev_p), m, g, cals)
-    scores = {"model": "model_p60", "ssp": "ssp_score_1h", "hrrr_vis": "hrrr_vis_score_1h",
-              "persistence": "persist_score", "lightgbm": "gbm_p60"}
+    from . import report
+    from .evaluate import G2_MUST_BEAT, methods
+    scores = methods(horizon=60)
     res = g2_compare(ca, ev, scores, horizon=60, n_boot=n_boot, seed=seed)
+    cat = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
+    report.full_report(ca, ev, cat, res, n_boot, seed, config.RESULTS / "tables", f"g2_attempt{attempt}",
+                       f"G2 check winter 2024-25, attempt {attempt}")
     common = ev.dropna(subset=list(scores.values()))
     day = pd.to_datetime(common["issue"], utc=True).dt.normalize()
-    res["brier_60"] = {k: brier(common[c], common["y_60"], common["weight"])
-                       for k, c in (("model", "model_p60"), ("lightgbm", "gbm_p60"))}
     res["dm_brier_model_vs_lightgbm"] = diebold_mariano(
         (common["model_p60"] - common["y_60"]) ** 2, (common["gbm_p60"] - common["y_60"]) ** 2,
         day, common["weight"])
-    lt = lead_times(common, "model_p180", res["thresholds_from_calibration"]["model"])
-    res["model_lead_time_min"] = {"median_of_detected": float(lt.median()) if lt.notna().any() else None,
-                                  "detected": int(lt.notna().sum()), "onsets": int(len(lt))}
-    res["G2_pass_skill"] = bool(res["methods"]["ssp"]["model_beats_with_ci"]
-                                and res["methods"]["hrrr_vis"]["model_beats_with_ci"])
+    res["G2_must_beat"] = list(G2_MUST_BEAT)
+    res["G2_pass_skill"] = bool(all(res["methods"][k]["model_beats_with_ci"] for k in G2_MUST_BEAT))
     res.update(attempt=attempt, model_dir=str(model_dir),
                model_sha256=_sha(Path(model_dir) / "squallnet.pt"),
                feature_files_sha256={cal_p.name: _sha(cal_p), ev_p.name: _sha(ev_p)},
                run_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                note=("G2 passes only if G2_pass_skill is true AND the leakage test "
                      "(pytest tests/test_features.py) passes; record both in notebook.md. "
-                     "Lead time here uses the 60-min threshold on P(180 min) as a rough "
-                     "first look; LAMP and NWS-warning comparisons are reported separately."))
+                     "G2_pass_skill needs the paired 95% CI of model CSI minus each of "
+                     "G2_must_beat above zero. LAMP and NWS-warning comparisons are reported "
+                     "separately (no hourly LAMP archive for past winters)."))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(res, indent=2, default=str))
     return res

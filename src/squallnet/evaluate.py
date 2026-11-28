@@ -41,6 +41,68 @@ class IsotonicCalibrator:
         return pd.DataFrame(q, columns=p.columns, index=p.index)
 
 
+class PlattCalibrator:
+    """Logistic (Platt) recalibration of logit(p), one per horizon, fitted on
+    the calibration winter, then made non-decreasing across horizons.
+    Replaced isotonic 2026-11-27, before any model output (audit): with ~47
+    calibration events the isotonic map collapsed scores into a few tied
+    steps, losing the model's ranking for the CSI threshold. Platt is strictly
+    increasing (ranking kept) and has 2 parameters per horizon.
+    AI-assisted (Claude), see ai_log.md."""
+
+    EPS = 1e-6
+
+    def _z(self, p):
+        p = np.clip(np.asarray(p, float), self.EPS, 1 - self.EPS)
+        return np.log(p / (1 - p))
+
+    def fit(self, p: pd.DataFrame, df: pd.DataFrame):
+        from sklearn.linear_model import LogisticRegression
+        self.coef = {}
+        for h in HORIZONS:
+            lr = LogisticRegression(C=1e6, max_iter=1000)
+            lr.fit(self._z(p[f"p_{h}"])[:, None], df[f"y_{h}"].astype(int), sample_weight=df["weight"])
+            self.coef[h] = (float(lr.coef_[0, 0]), float(lr.intercept_[0]))
+        return self
+
+    def transform(self, p: pd.DataFrame) -> pd.DataFrame:
+        q = np.column_stack([1 / (1 + np.exp(-(a * self._z(p[f"p_{h}"]) + b)))
+                             for h, (a, b) in ((h, self.coef[h]) for h in HORIZONS)])
+        q = np.maximum.accumulate(q, axis=1)
+        return pd.DataFrame(q, columns=p.columns, index=p.index)
+
+
+# ---------- baselines (one definition for G2, holdout and live) -----------
+# Higher score = more likely. Pre-registered 2026-11-27, before any model
+# output. The HRRR visibility baseline is scored at the station grid point and
+# as the minimum within 10 and 25 km (a displaced band is not a total miss);
+# G2 requires beating SSP and all three HRRR variants.
+BASELINE_SCORES = {
+    "ssp_score_1h": ("ssp_max_1h", 1), "ssp_score_3h": ("ssp_max_3h", 1),
+    "hrrr_vis_score_1h": ("hrrr_vis_min_1h", -1), "hrrr_vis_score_3h": ("hrrr_vis_min_3h", -1),
+    "hrrr_vis_n10_score_1h": ("hrrr_vis_min_1h_n10", -1), "hrrr_vis_n10_score_3h": ("hrrr_vis_min_3h_n10", -1),
+    "hrrr_vis_n25_score_1h": ("hrrr_vis_min_1h_n25", -1), "hrrr_vis_n25_score_3h": ("hrrr_vis_min_3h_n25", -1),
+    "persist_score": ("persist_vis_min_60", -1),
+}
+G2_MUST_BEAT = ("ssp", "hrrr_vis", "hrrr_vis_n10", "hrrr_vis_n25")
+
+
+def add_baseline_scores(df: pd.DataFrame) -> pd.DataFrame:
+    d = df.copy()
+    for col, (src, sign) in BASELINE_SCORES.items():
+        d[col] = sign * d[src] if src in d else np.nan
+    return d
+
+
+def methods(model_col: str = "model_p{h}", gbm_col: str = "gbm_p{h}", horizon: int = 60) -> dict:
+    """name -> score column at a horizon (60: G2; 180: lead time)."""
+    w = "1h" if horizon <= 60 else "3h"
+    return {"model": model_col.format(h=horizon), "lightgbm": gbm_col.format(h=horizon),
+            "ssp": f"ssp_score_{w}", "hrrr_vis": f"hrrr_vis_score_{w}",
+            "hrrr_vis_n10": f"hrrr_vis_n10_score_{w}", "hrrr_vis_n25": f"hrrr_vis_n25_score_{w}",
+            "persistence": "persist_score"}
+
+
 # ---------- contingency metrics -------------------------------------------
 def contingency(score, y, w, thr) -> dict:
     s = np.asarray(score, float)
@@ -54,23 +116,46 @@ def contingency(score, y, w, thr) -> dict:
             "csi": a / (a + b + c) if a + b + c else np.nan}
 
 
-def best_csi_threshold(score, y, w, n_grid: int = 200) -> float:
-    s = np.asarray(score, float)
-    s = s[~np.isnan(s)]
-    cands = np.unique(np.quantile(s, np.linspace(0.5, 0.9999, n_grid)))
-    csis = [contingency(score, y, w, t)["csi"] for t in cands]
-    return float(cands[int(np.nanargmax(csis))])
+def _sweep(score, y, w):
+    """Weighted hits and false alarms for every distinct threshold t (rule
+    score >= t), scanning all unique scores from high to low. NaN scores are
+    never "yes" (a positive with no score is a miss), as in contingency().
+    Returns thresholds (descending), hits, false alarms, total positive weight."""
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md
+    s = np.asarray(score, float); y = np.asarray(y).astype(bool); w = np.asarray(w, float)
+    pos_total = w[y].sum()
+    ok = ~np.isnan(s)
+    s, y, w = s[ok], y[ok], w[ok]
+    o = np.argsort(-s, kind="stable")
+    s, y, w = s[o], y[o], w[o]
+    a = np.cumsum(np.where(y, w, 0.0)); b = np.cumsum(np.where(y, 0.0, w))
+    last = np.r_[s[1:] != s[:-1], True]           # last row of each tied group
+    return s[last], a[last], b[last], pos_total
 
 
-def threshold_for_far(score, y, w, target_far: float, n_grid: int = 400) -> float:
-    """Lowest threshold whose FAR is at or below target (for matching NWS warnings)."""
-    s = np.asarray(score, float)
-    cands = np.unique(np.quantile(s[~np.isnan(s)], np.linspace(0.0, 0.99999, n_grid)))
-    for t in cands:
-        far = contingency(score, y, w, t)["far"]
-        if not np.isnan(far) and far <= target_far:
-            return float(t)
-    return float(cands[-1])
+def best_csi_threshold(score, y, w) -> float:
+    """Threshold with the highest CSI, searched exactly over every distinct
+    score (replaced a 200-quantile grid after the 2026-11-27 audit: the grid
+    stopped at the 99.99th percentile, where rare-event optima lie, and treated
+    step-valued and continuous scores unevenly). Ties go to the higher
+    threshold."""
+    t, a, b, P = _sweep(score, y, w)
+    if not len(t):
+        return float("nan")
+    den = P + b
+    csi = np.divide(a, den, out=np.zeros_like(a), where=den > 0)
+    return float(t[int(np.argmax(csi))])
+
+
+def threshold_for_far(score, y, w, target_far: float) -> float:
+    """Lowest threshold whose FAR is at or below target (for matching NWS
+    warnings), searched exactly over every distinct score."""
+    t, a, b, _ = _sweep(score, y, w)
+    if not len(t):
+        return float("nan")
+    far = np.divide(b, a + b, out=np.ones_like(a), where=(a + b) > 0)
+    ok = np.flatnonzero(far <= target_far)
+    return float(t[ok[-1]]) if len(ok) else float(t[0])
 
 
 def brier(p, y, w) -> float:
@@ -95,27 +180,60 @@ def reliability(p, y, w, bins=(0, .01, .02, .05, .1, .2, .3, .5, .7, 1.0001)) ->
 # ---------- uncertainty -----------------------------------------------------
 def day_bootstrap(df: pd.DataFrame, stat, n_boot: int = 1000, seed: int = 0) -> np.ndarray:
     """Resample UTC days with replacement, within event-day and non-event-day
-    strata. `stat(sub_df)` -> float. Returns the bootstrap distribution."""
+    strata. `stat(sub_df)` -> float or 1-D array. Returns the bootstrap
+    distribution, shape (n_boot,) or (n_boot, k). Pass only the columns `stat`
+    needs (each resample copies the frame)."""
     rng = np.random.default_rng(seed)
+    df = df.reset_index(drop=True)
     day = pd.to_datetime(df["issue"], utc=True).dt.normalize()
-    groups = {d: idx for d, idx in df.groupby(day).groups.items()}
+    pos = {d: np.asarray(ix) for d, ix in df.groupby(day).indices.items()}
+    ev_flag = df["event_day"].to_numpy(bool) if "event_day" in df else np.ones(len(df), bool)
     strata = {}
-    for d, idx in groups.items():
-        ev = bool(df.loc[idx, "event_day"].iloc[0]) if "event_day" in df else True
-        strata.setdefault(ev, []).append(d)
-    out = np.empty(n_boot)
+    for d, ix in pos.items():
+        strata.setdefault(bool(ev_flag[ix[0]]), []).append(d)
+    out = []
     for b in range(n_boot):
-        pick = []
-        for ds in strata.values():
-            for j in rng.integers(0, len(ds), len(ds)):
-                pick.append(groups[ds[j]])
-        out[b] = stat(df.loc[np.concatenate(pick)])
-    return out
+        pick = [pos[ds[j]] for ds in strata.values() for j in rng.integers(0, len(ds), len(ds))]
+        out.append(stat(df.iloc[np.concatenate(pick)]))
+    return np.asarray(out, float)
 
 
 def ci(dist, level: float = 0.95):
     a = (1 - level) / 2
     return float(np.nanquantile(dist, a)), float(np.nanquantile(dist, 1 - a))
+
+
+def scores_table(d: pd.DataFrame, thresholds: dict, meths: dict, y: str, n_boot: int, seed: int,
+                 model_key: str = "model") -> dict:
+    """Contingency, 95 % day-bootstrap CIs of CSI/POD/FAR per method, and the
+    paired CI of (model CSI - method CSI), all from the same resamples."""
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md
+    keys = list(meths)
+    sub = d[["issue", "weight", y] + (["event_day"] if "event_day" in d else []) + list(meths.values())]
+
+    def stat(x):
+        v = []
+        for k in keys:
+            m = contingency(x[meths[k]], x[y], x["weight"], thresholds[k])
+            v += [m["csi"], m["pod"], m["far"]]
+        return np.array(v)
+    dist = day_bootstrap(sub, stat, n_boot, seed)
+    out = {}
+    jm = keys.index(model_key) if model_key in keys else None
+    for j, k in enumerate(keys):
+        m = contingency(d[meths[k]], d[y], d["weight"], thresholds[k])
+        out[k] = {**m, "threshold": thresholds[k], "csi_ci95": ci(dist[:, 3 * j]),
+                  "pod_ci95": ci(dist[:, 3 * j + 1]), "far_ci95": ci(dist[:, 3 * j + 2])}
+        if jm is not None and k != model_key:
+            diff = dist[:, 3 * jm] - dist[:, 3 * j]
+            lo, hi = ci(diff)
+            out[k]["model_minus_this_ci95"] = (lo, hi)
+            out[k]["model_beats_with_ci"] = bool(lo > 0)
+    if jm is not None:
+        for k in keys:
+            if k != model_key:
+                out[k]["model_minus_this_csi"] = float(out[model_key]["csi"] - out[k]["csi"])
+    return out
 
 
 def diebold_mariano(loss_a, loss_b, day, w=None) -> dict:
@@ -174,22 +292,7 @@ def g2_compare(calib: pd.DataFrame, evalw: pd.DataFrame, scores: dict, horizon: 
     calib = calib.dropna(subset=cols)
     evalw = evalw.dropna(subset=cols)
     thr = {k: best_csi_threshold(calib[c], calib[y], calib["weight"]) for k, c in scores.items()}
-    res = {"horizon_min": horizon, "thresholds_from_calibration": thr, "methods": {},
-           "rows_used": {"calibration": [len(calib), n_cal], "evaluation": [len(evalw), n_ev]}}
-    for k, c in scores.items():
-        m = contingency(evalw[c], evalw[y], evalw["weight"], thr[k])
-        dist = day_bootstrap(evalw, lambda d: contingency(d[c], d[y], d["weight"], thr[k])["csi"], n_boot, seed)
-        res["methods"][k] = {**m, "csi_ci95": ci(dist)}
-    mc = scores[model_key]
-    for k, c in scores.items():
-        if k == model_key:
-            continue
-        def diff(d, c=c, k=k):
-            return (contingency(d[mc], d[y], d["weight"], thr[model_key])["csi"]
-                    - contingency(d[c], d[y], d["weight"], thr[k])["csi"])
-        dist = day_bootstrap(evalw, diff, n_boot, seed)
-        lo, hi = ci(dist)
-        res["methods"][k]["model_minus_this_csi"] = float(diff(evalw))
-        res["methods"][k]["model_minus_this_ci95"] = (lo, hi)
-        res["methods"][k]["model_beats_with_ci"] = bool(lo > 0)
+    res = {"horizon_min": horizon, "thresholds_from_calibration": thr,
+           "rows_used": {"calibration": [len(calib), n_cal], "evaluation": [len(evalw), n_ev]},
+           "methods": scores_table(evalw, thr, scores, y, n_boot, seed, model_key)}
     return res

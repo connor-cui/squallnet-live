@@ -165,7 +165,7 @@ def decode(grib: bytes, recs: list[IdxRecord], want_latlon: bool = True):
 
 
 def extract_points(grib: bytes, recs: list[IdxRecord], idx: list[tuple[int, int]], stations: list[str],
-                   cycle: datetime, fh: int, lat2d=None, lon2d=None) -> pd.DataFrame:
+                   cycle: datetime, fh: int, lat2d=None, lon2d=None, nbhd: dict | None = None) -> pd.DataFrame:
     """Like decode() + extract(), but keeps only the station values of each
     message and drops the full field at once (a decoded field is ~15 MB;
     holding ~30 per task in several threads does not fit in this laptop's
@@ -191,6 +191,12 @@ def extract_points(grib: bytes, recs: list[IdxRecord], idx: list[tuple[int, int]
                 ni = eccodes.codes_get(gid, "Nx")
             values = eccodes.codes_get_values(gid)
             cols[r.key] = [float(values[j * ni + i]) for j, i in idx]
+            # nbhd: radius_km -> list of flat index arrays (neighbour_indices)
+            if nbhd and r.key in NBHD_FIELDS:
+                agg = NBHD_FIELDS[r.key]
+                f = np.nanmin if agg == "min" else np.nanmax
+                for rad, nb in nbhd.items():
+                    cols[nbhd_col(r.key, agg, rad)] = [float(f(values[k])) if len(k) else float("nan") for k in nb]
             values = None          # free the full field before the next message
         finally:
             eccodes.codes_release(gid)
@@ -209,6 +215,36 @@ def nearest_indices(lat2d, lon2d, lats, lons) -> list[tuple[int, int]]:
         d = np.sin((la - p1) / 2) ** 2 + np.cos(p1) * np.cos(la) * np.sin((lo - l1) / 2) ** 2
         out.append(np.unravel_index(int(np.argmin(d)), lat2d.shape))
     return [(int(j), int(i)) for j, i in out]
+
+
+# Neighbourhood statistics, added 2026-11-27 before the training extraction
+# (audit: a single 3 km grid point punishes HRRR for a band displaced by
+# 10-30 km, which makes a weak baseline; and they cannot be added later without
+# downloading the files again). AI-assisted (Claude), see ai_log.md.
+NBHD_RADII_KM = (10, 25)
+NBHD_FIELDS = {"VIS:surface": "min", "REFC:entire atmosphere": "max", "CSNOW:surface": "max"}
+
+
+def nbhd_col(key: str, agg: str, r_km: int) -> str:
+    return f"{key}:n{agg}{r_km}"
+
+
+def neighbour_indices(lat2d, lon2d, lats, lons, radius_km: float, near=None) -> list[np.ndarray]:
+    """Flat grid indices within radius_km (great circle) of each point. Searches
+    a box around the nearest cell (HRRR spacing is 3 km); pass `near`
+    (nearest_indices output) to skip recomputing it."""
+    nj, ni = lat2d.shape
+    half = int(np.ceil(radius_km / 2.5)) + 2
+    out = []
+    for (j0, i0), p_lat, p_lon in zip(near or nearest_indices(lat2d, lon2d, lats, lons), lats, lons):
+        js, is_ = slice(max(j0 - half, 0), min(j0 + half + 1, nj)), slice(max(i0 - half, 0), min(i0 + half + 1, ni))
+        la, lo = np.radians(lat2d[js, is_]), np.radians(lon2d[js, is_])
+        p1, l1 = np.radians(p_lat), np.radians(p_lon)
+        d = 2 * 6371.0 * np.arcsin(np.sqrt(np.sin((la - p1) / 2) ** 2
+                                           + np.cos(p1) * np.cos(la) * np.sin((lo - l1) / 2) ** 2))
+        jj, ii = np.nonzero(d <= radius_km)
+        out.append(((jj + js.start) * ni + (ii + is_.start)).astype(np.int64))
+    return out
 
 
 def extract(fields: dict, idx: list[tuple[int, int]], stations: list[str],
@@ -269,7 +305,8 @@ def ingredients_frame(raw: pd.DataFrame) -> pd.DataFrame:
     UE, VE = earth_relative(np.column_stack([u[k] for k in levels]),
                             np.column_stack([v[k] for k in levels]), lon[:, None])
     above = Z >= 0                           # levels below ground are ignored
-    RH = np.where(above, thermo.rh_percent(TT, TD), np.nan)
+    # capped at 100 %: HRRR Td can exceed T by ~1 K (audit 2026-11-27)
+    RH = np.where(above, np.minimum(thermo.rh_percent(TT, TD), 100.0), np.nan)
     THE = np.where(above, thermo.theta_e_k(P, TT, TD), np.nan)
     SPD = np.where(above, np.hypot(UE, VE), np.nan)
     Zm = np.where(above, Z, np.nan)
@@ -292,6 +329,10 @@ def ingredients_frame(raw: pd.DataFrame) -> pd.DataFrame:
         "hrrr_csnow": _col(raw, "CSNOW:surface"),
         "hrrr_prate": _col(raw, "PRATE:surface"),
     }, index=raw.index)
+    for r_km in NBHD_RADII_KM:   # neighbourhood values (NaN in files extracted without them)
+        out[f"hrrr_vis_n{r_km}_mi"] = np.minimum(_col(raw, nbhd_col("VIS:surface", "min", r_km)) / 1609.344, 10.0)
+        out[f"hrrr_refc_n{r_km}_dbz"] = _col(raw, nbhd_col("REFC:entire atmosphere", "max", r_km))
+        out[f"hrrr_csnow_n{r_km}"] = _col(raw, nbhd_col("CSNOW:surface", "max", r_km))
     out["ssp"] = thermo.ssp(out.rh_0_2km, out.dthetae_0_2km, out.wind_0_2km, out.tw2_c)
     return out
 

@@ -46,22 +46,42 @@ def usable_days(coverage: pd.DataFrame, min_frac: float = 0.8, min_share: float 
 
 
 def sample_days(catalog: pd.DataFrame, winter: int, n_nonevent: int, seed: int,
-                coverage: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Days without usable label data (see usable_days) are left out of the
-    sample and of the weights, when coverage is given."""
+                coverage: pd.DataFrame | None = None, max_horizon_min: int = 180,
+                issue_minute: int = 20) -> pd.DataFrame:
+    """Stratified day sample. Days without usable label data (see usable_days)
+    are left out of the sample and of the weights, when coverage is given.
+
+    Strata (revised 2026-11-27 after the audit; AI-assisted (Claude), see
+    ai_log.md):
+      event      UTC days with a strict onset: always in, weight 1;
+      pre_onset  the day before an onset early enough (before the last issue
+                 time + the longest horizon, 02:20 UTC) that that day's late
+                 issues forecast it: always in, weight 1;
+      random     `n_nonevent` days drawn from the days without an onset (the
+                 same draw as the original design, same seed); the draws that
+                 are pre_onset days move to that stratum, and the rest stand
+                 for every day in neither certain stratum, weight = pool / drawn.
+    `event_day` is True for both certain strata (bootstrap strata)."""
     days = winter_days(winter)
     if coverage is not None:
         days = days[days.isin(usable_days(coverage))]
     strict = catalog[(catalog["winter"] == winter) & catalog["strict"].astype(bool)]
-    ev_days = pd.DatetimeIndex(pd.to_datetime(strict["onset"], utc=True)).normalize().unique()
+    on = pd.DatetimeIndex(pd.to_datetime(strict["onset"], utc=True))
+    ev_days = on.normalize().unique()
+    last_reach = pd.Timedelta(hours=23, minutes=issue_minute + max_horizon_min) - pd.Timedelta(days=1)
+    pre_days = on[(on - on.normalize()) <= last_reach].normalize().unique() - pd.Timedelta(days=1)
     is_ev = days.isin(ev_days)
     non = days[~is_ev]
     rng = np.random.default_rng(seed)
     take = min(n_nonevent, len(non))
     pick = non[np.sort(rng.choice(len(non), size=take, replace=False))] if take else non[:0]
-    w_non = len(non) / take if take else 0.0
-    out = pd.concat([pd.DataFrame({"day": days[is_ev], "event_day": True, "weight": 1.0}),
-                     pd.DataFrame({"day": pick, "event_day": False, "weight": w_non})])
+    is_pre = days.isin(pre_days) & ~is_ev
+    pool = days[~is_ev & ~is_pre]
+    rand = pick[~pick.isin(pre_days)]
+    w_non = len(pool) / len(rand) if len(rand) else 0.0
+    out = pd.concat([pd.DataFrame({"day": days[is_ev], "event_day": True, "weight": 1.0, "stratum": "event"}),
+                     pd.DataFrame({"day": days[is_pre], "event_day": True, "weight": 1.0, "stratum": "pre_onset"}),
+                     pd.DataFrame({"day": rand, "event_day": False, "weight": w_non, "stratum": "random"})])
     out["winter"] = winter
     out["sample_seed"] = seed
     return out.sort_values("day").reset_index(drop=True)

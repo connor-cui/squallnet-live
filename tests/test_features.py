@@ -241,9 +241,14 @@ def test_day_sample_weights_preserve_base_rate():
     cat = pd.DataFrame({"winter": 2021, "strict": True,
                         "onset": [T("2022-01-15 14:00"), T("2022-01-15 18:00"), T("2022-02-03 01:00")]})
     s = dataset.sample_days(cat, 2021, n_nonevent=20, seed=5)
-    assert s["event_day"].sum() == 2
+    # 2 onset days, plus 2022-02-02 (its late issues forecast the 01:00 onset)
+    assert (s["stratum"] == "event").sum() == 2 and s["event_day"].sum() == 3
+    assert set(s.loc[s["stratum"] == "pre_onset", "day"].dt.strftime("%Y-%m-%d")) == {"2022-02-02"}
     assert s["weight"].sum() == pytest.approx(len(dataset.winter_days(2021)))
     assert dataset.sample_days(cat, 2021, 20, 5).equals(s)
+    # the random draw is the original design's draw (pre-onset days only change stratum)
+    rand = set(s.loc[s["stratum"] == "random", "day"])
+    assert len(rand) >= 19 and not rand & set(s.loc[s["stratum"] != "random", "day"])
 
 
 def test_first_winter_sample_starts_after_hrrr_v4():
@@ -288,3 +293,38 @@ def test_day_sample_skips_days_without_label_data():
     assert s["day"].min() >= T("2022-01-01")
     assert s["event_day"].sum() == 1                            # the Dec event day has no label data
     assert s["weight"].sum() == pytest.approx(90)               # Jan-Mar 2022 = 90 usable days
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md (leakage-test gaps from the audit)
+def _obs(times, vis):
+    idx = pd.DatetimeIndex(pd.to_datetime(times, utc=True), name="valid")
+    n = len(idx)
+    return pd.DataFrame({"vis_mi": vis, "sknt": [10.0] * n, "gust_kt": [np.nan] * n, "tmpc": [-2.0] * n,
+                         "dwpc": [-4.0] * n, "wx": ["SN"] * n, "drct": [270.0] * n,
+                         "altim_hpa": [1010.0] * n}, index=idx)
+
+
+def test_reports_in_the_last_ten_minutes_are_never_used():
+    from squallnet import features
+    issue = T("2022-01-15 14:20")
+    base = _obs(["2022-01-15 12:51", "2022-01-15 13:51", "2022-01-15 14:05"], [10.0, 10.0, 8.0])
+    late = pd.concat([base, _obs(["2022-01-15 14:12", "2022-01-15 14:17", "2022-01-15 14:20"], [0.25] * 3)])
+    a = features.station_obs_features(base, issue)
+    b = features.station_obs_features(late, issue)
+    assert a == b or all((x == y) or (np.isnan(x) and np.isnan(y)) for x, y in zip(a.values(), b.values()))
+    assert a["vis_last"] == 8.0
+    # the precomputed obs_feats path used by the pipeline and live gives the same row
+    nb = features.neighbors_table(pd.DataFrame({"station": ["AAA"], "lat": [42.0], "lon": [-80.0]}))
+    r1 = features.build_row("AAA", issue, {"AAA": late}, {}, nb)
+    r2 = features.build_row("AAA", issue, {"AAA": late}, {}, nb,
+                            obs_feats=features.obs_features_at(issue, {"AAA": late}))
+    assert {k: v for k, v in r1.items() if k in features.STATION_TRIGGER} == \
+           {k: v for k, v in r2.items() if k in features.STATION_TRIGGER}
+
+
+def test_no_target_or_bookkeeping_column_is_a_model_input():
+    from squallnet import features
+    from squallnet.model import ModelConfig
+    banned = {"tau_min", "in_event", "label_ok", "weight", "event_day", "stratum", "winter", "station", "issue"}
+    banned |= {f"y_{h}" for h in dataset.HORIZONS} | {f"yhc_{h}" for h in dataset.HORIZONS}
+    cfg = ModelConfig()
+    assert not banned & (set(features.ALL) | set(cfg.ingredients) | set(cfg.trigger_columns()))

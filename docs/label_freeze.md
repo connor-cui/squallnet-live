@@ -66,3 +66,12 @@ The fast-fall subset is the pre-registered high-confidence subset (`docs/plan.md
 ## Training day sample (drawn after the freeze, 2026-11-27)
 
 `python -m squallnet.cli sample-days --seed 20261127` (seed = the freeze date, fixed before the draw; 40 non-event days per winter, plan default): 84 event days + 200 sampled days → `data/processed/day_sample.csv`. `hrrr-tasks` then lists 27,264 HRRR files (`data/processed/hrrr_tasks.csv`, about 27 MB each to fetch).
+
+**Revised 2026-11-27, same day, before any HRRR training file or model output existed** (audit; AI-assisted (Claude), see `ai_log.md`). A UTC-day sample missed issue times late on the day before an onset just after midnight. For example, a 01:00 onset is forecast by the 22:20 and 23:20 issues of the previous day. The sampler now has three strata:
+- **event:** 84 days with a strict onset, weight 1;
+- **pre_onset:** 4 days before an onset at or before 02:20 UTC (the last issue time plus 180 min), always in, weight 1;
+- **random:** the *same* seeded draw as before. The 2 draws that are pre-onset days move to that stratum, and the other 198 stand for every day in neither certain stratum: weight = pool size / days drawn.
+
+All 284 original days are kept and 2 are added: 2022-02-23 and 2023-02-02. The weights still sum to the usable winter days (663). `hrrr-tasks` now lists **27,456** files; the original 27,264 are all still in it, plus 192 new ones. The old files are kept as `day_sample_v1_20261127.csv` and `hrrr_tasks_v1_20261127.csv`.
+
+**Disclosed:** one strict onset day, ALB 2023-03-19 (train split), is not in the sample. Only 37% of network station-hours had usable 1-minute data that day, below the pre-set 50% day cut in `dataset.usable_days`, so the rule leaves it out.

@@ -34,9 +34,27 @@ def test_import_refuses_unexpected_members_and_extracts_nothing(tmp_path):
         z.writestr("../evil.parquet", b"x")
     dest = tmp_path / "dest"
     with pytest.raises(ValueError):
-        colab.import_results([good, bad], dest)
+        colab.import_results([good, bad], dest, check_columns=False)
     assert not any(dest.iterdir())
-    assert colab.import_results([good], dest) == 1
+    assert colab.import_results([good], dest, check_columns=False) == 1
+
+
+def test_import_refuses_hrrr_files_without_neighbourhood_columns(tmp_path):
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md
+    import io
+    import pandas as pd
+    from squallnet import hrrr
+    def pq(cols):
+        b = io.BytesIO(); pd.DataFrame({c: [1.0] for c in cols}).to_parquet(b); return b.getvalue()
+    nb = [hrrr.nbhd_col(k, a, r) for k, a in hrrr.NBHD_FIELDS.items() for r in hrrr.NBHD_RADII_KM]
+    old, new = tmp_path / "part_old.zip", tmp_path / "part_new.zip"
+    with zipfile.ZipFile(old, "w") as z:
+        z.writestr(A, pq(["VIS:surface"]))
+    with zipfile.ZipFile(new, "w") as z:
+        z.writestr(B, pq(["VIS:surface", *nb])); z.writestr(C, pq(["TMP:surface"]))   # lake file: no check
+    with pytest.raises(ValueError, match="neighbourhood"):
+        colab.import_results([old], tmp_path / "d1")
+    assert colab.import_results([new], tmp_path / "d2") == 2
 
 
 def test_make_bundle_has_code_and_inputs(tmp_path):
@@ -51,6 +69,7 @@ def test_make_bundle_has_code_and_inputs(tmp_path):
     colab.make_bundle(root, z, ["data/processed/hrrr_tasks.csv"])
     names = set(zipfile.ZipFile(z).namelist())
     assert "squallnet-live/src/squallnet/cli.py" in names
+    assert "squallnet-live/BUNDLE_VERSION.json" in names
     assert "squallnet-live/data/processed/hrrr_tasks.csv" in names
     with pytest.raises(FileNotFoundError):
         colab.make_bundle(root, z, ["data/processed/missing.csv"])

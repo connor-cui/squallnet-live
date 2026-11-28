@@ -144,9 +144,13 @@ def test_holdout_scored_once_with_frozen_model(fake_project, tmp_path):
     rp.write_text(json.dumps(g2))
     _holdout_features()
     r = season.holdout_score(md, rp, n_boot=20)
-    assert set(r["methods"]) == {"model", "ssp", "hrrr_vis", "persistence", "lightgbm"}
+    assert set(r["methods"]) == {"model", "ssp", "hrrr_vis", "hrrr_vis_n10", "hrrr_vis_n25",
+                                 "persistence", "lightgbm"}
     assert r["methods"]["model"]["threshold"] == g2["thresholds_from_calibration"]["model"]
-    assert "dm_brier_model_vs_lightgbm" in r and "lead_time_min" in r and r["label_version"] == FINAL
+    assert "dm_brier_model_vs_lightgbm" in r and "lead_time" in r and r["label_version"] == FINAL
+    # the same 180-min thresholds as G2, not refitted on the holdout
+    assert r["lead_time"]["thresholds_180_from_calibration"] == g2["lead_time"]["thresholds_180_from_calibration"]
+    assert "high_confidence_subset" in r and r["tables"]
     with pytest.raises(SystemExit, match="scored once"):
         season.holdout_score(md, rp)
 
@@ -212,7 +216,20 @@ def test_warning_comparison_dedupes_and_skips_uncovered():
     assert r["eligible_events"] == 2
     assert r["nws"]["warnings_with_station"] == 2 and r["nws"]["warnings_skipped_no_station_or_data"] == 1
     assert r["nws"]["pod"] == 0.5 and r["nws"]["far"] == 0.5
-    assert r["model"]["pod"] == 1.0 and r["model"]["far"] <= 0.5
+    assert r["eligible_events_scoreable"] == 2
+    assert r["model"]["pod"] == 1.0 and r["model"]["far_objects"] <= 0.5 and r["model"]["alert_objects"] == 2
+
+
+def test_alert_objects_merge_consecutive_hours_and_count_false_alarms():
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md
+    f = pd.DataFrame({"station": ["AAA"] * 4 + ["BBB"] * 2,
+                      "issue": pd.to_datetime(["2026-12-20 10:20", "2026-12-20 11:20", "2026-12-20 12:20",
+                                               "2026-12-20 18:20", "2026-12-20 10:20", "2026-12-20 11:20"], utc=True),
+                      "p_60": [0.5, 0.6, 0.1, 0.9, 0.7, 0.7], "weight": [1, 1, 1, 1, 2.0, 2.0]})
+    strict = pd.DataFrame({"station": ["AAA"], "onset": [T("2026-12-20 12:00")]})
+    far, n = season.alert_object_far(f, "p_60", 0.4, strict)
+    # objects: AAA 10:20-11:20 (onset 12:00 within last+60: hit), AAA 18:20 (FA), BBB 10:20-11:20 (FA, weight 2)
+    assert n == 3 and far == (1 + 2) / (1 + 1 + 2)
 
 
 def test_live_log_carries_baselines_gbm_and_full_precision():

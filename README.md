@@ -45,15 +45,16 @@ From the project folder, in PowerShell:
 $env:PYTHONPATH = "src"; $py = "D:\claude\venvs\squallnet\Scripts\python.exe"
 & $py -m squallnet.cli stations                                   # -> data/processed/stations_v1.csv
 & $py -m squallnet.cli download --winters 2020 2021 2022 2023 2024 # throttled, cached, resumable
-& $py -m squallnet.cli vis-calibrate --station ERI --month 2022-01  # -> data/processed/vis_calibration.json
-& $py -m squallnet.cli sectors --lakes <lakes.geojson>              # -> data/processed/lake_sectors.csv
+& $py -m squallnet.cli vis-calibrate --fit ERI:2022-01 IPT:2022-03 BFD:2021-12 APN:2022-02 ART:2021-02   # the fit used
+& $py -m squallnet.cli sectors --lakes data/raw/lakes/ne_10m_lakes.geojson --fetch-km 100   # frozen table: 100 km
 & $py -m squallnet.cli catalog                                     # -> data/processed/catalog.parquet
 & $py -m squallnet.cli radar-label                                 # radar-confirmed label (IEM composite crops, throttled)
-& $py -m squallnet.cli handcheck --seed <your seed>                 # -> data/processed/handcheck.csv
+& $py -m squallnet.cli handcheck-blind --seed <seed>               # rounds used seeds 20261126-20261129 (results/g1_report.md)
+& $py -m squallnet.cli handcheck-panels                            # then handcheck-results --round <n>
 & $py -m squallnet.cli g1-report                                   # Gate G1 evidence
 ```
 
-Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `radar-label`. For `sectors`, download a lake-outline GeoJSON yourself (for example Natural Earth 10m lakes) and write its source and date in `notebook.md`. Run the tests with `& $py -m pytest tests -q`.
+Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `radar-label`. The lake outlines are Natural Earth 10m lakes (`ne_10m_lakes.geojson`, downloaded 2026-11-25, SHA-256 `2d036f53dedec578001c5c30c2959ee7d4eebc1306900fa4367c49929ec8f2d9`); the `sectors` command above reproduces the frozen `lake_sectors.csv` byte for byte, and `tests/test_label_identity.py` checks that the code still produces the frozen label identity. Run the tests with `& $py -m pytest tests -q`.
 
 ## Stage 2 commands (Connor runs these, after Gate G1)
 
@@ -66,9 +67,11 @@ Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `r
 & $py -m squallnet.cli hrrr-tasks                                     # -> data/processed/hrrr_tasks.csv
 & $py -m squallnet.cli colab-bundle                                   # -> data/interim/colab/squallnet_colab.zip
 # ...upload the zip to My Drive, run notebooks/hrrr_extract.ipynb on Colab (Run all; again until "left: 0"),
-#    then download My Drive/squallnet_hrrr_out/ ...
-& $py -m squallnet.cli hrrr-import --zips <downloaded squallnet_hrrr_out folder>
+#    then download My Drive/squallnet_hrrr_out_v2/ ...   (colab-bundle refuses uncommitted code: commit first)
+& $py -m squallnet.cli hrrr-import --zips <downloaded squallnet_hrrr_out_v2 folder>
 & $py -m squallnet.cli metar-download --winters 2020 2021 2022 2023 2024
+& $py -m squallnet.cli sqw-download --winters 2020 2021 2022 2023 2024   # Snow Squall Warning polygons (IEM)
+& $py -m squallnet.cli provenance                                     # size + SHA-256 of every raw file -> data/provenance/
 & $py -m squallnet.cli build-features --winter 2020                   # repeat for 2021 2022 2023 2024
 & $py -m squallnet.cli train --seed 0                                 # -> models/v1_<time>/
 & $py -m pytest tests/test_features.py -q                             # the leakage test (part of G2)
@@ -77,9 +80,9 @@ Order matters: `download` → `vis-calibrate` → `sectors` → `catalog` → `r
 
 The lake surface temperature comes from HRRR's own `TMP:surface` at points inside each lake, because GLERL's GLSEA server refused connections (2026-11-27; `results/stage2_lake_final.md`). If GLSEA becomes reachable, `lake-temps --files <.dat files> --out data/processed/lake_temps.csv --product GLSEA3` makes a daily table (`date, lake, temp_c`) that `lake-final` also accepts, for a comparison.
 
-Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previous hour (75-minute availability margin, from the audit's measured posting times). The 2020–21 day sample starts on 2020-12-03, the first full day of HRRR v4; the catalog itself still covers November 2020.
+Timing: forecasts are issued at **HH:20** and use the HRRR cycle from the previous hour (75-minute availability margin, from the audit's measured posting times). The 2020–21 day sample starts on 2020-12-03, the first full day of HRRR v4. IEM has no 1-minute visibility for November–December 2020, so the first catalogued onset is 2021-01-01.
 
-**HRRR extraction cost.** Each hourly issue needs 4 forecast hours, so 96 files per day at about 27 MB of selected fields each. The frozen day sample (84 event days + 200 others) is 27,264 files, about 744 GB fetched. On this laptop that is about a day of downloading (measured 3 files in 12 s); on Colab it should be a few hours over 1–3 sessions (Colab throughput UNVERIFIED). The results are the same either way: Colab runs the same `hrrr-extract` command.
+**HRRR extraction cost.** Each hourly issue needs 4 forecast hours, so 96 files per day at about 27 MB of selected fields each. The day sample (84 event days, 4 pre-onset days and 198 random days; `docs/label_freeze.md`) is 27,456 files, about 750 GB fetched, including the neighbourhood fields (no extra download: they are computed from the same fields). On this laptop that is about a day of downloading (measured 3 files in 12 s); on Colab it should be a few hours over 1–3 sessions (Colab throughput UNVERIFIED). The results are the same either way: Colab runs the same `hrrr-extract` command.
 
 ## Stage 3 commands (Connor runs these, after Gate G2)
 

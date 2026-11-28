@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from squallnet import hrrr, lakes, pipeline
+from squallnet import hrrr, lakepoints, pipeline
 from test_audit_1b_fixes import _grib_client
 
 T = lambda s: pd.Timestamp(s, tz="UTC")
@@ -16,7 +16,7 @@ def _square(name, lon0, lat0, size):
 
 def test_lake_points_inside_each_lake():
     polys = [_square("Lake Erie", -81.0, 42.0, 1.0), _square("Lake Ontario", -78.0, 43.5, 0.5)]
-    p = lakes.lake_points(polys, spacing_km=20.0)
+    p = lakepoints.lake_points(polys, spacing_km=20.0)
     assert set(p["lake"]) == {"Lake Erie", "Lake Ontario"}
     assert p["station"].is_unique and p["station"].str.startswith("LK_").all()
     e = p[p["lake"] == "Lake Erie"]

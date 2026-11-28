@@ -1,0 +1,6 @@
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+# Files whose exact bytes feed the frozen label hash or the HRRR task list:
+# never convert line endings, on any OS.
+data/processed/*.csv -text
+data/processed/*.json -text
+docs/label_freeze.md -text

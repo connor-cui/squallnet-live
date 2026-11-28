@@ -52,7 +52,8 @@ CODE_FILES = ("features.py", "hrrr.py", "live.py", "obs.py", "thermo.py", "model
               "evaluate.py", "dataset.py", "netclient.py", "pipeline.py", "config.py")
 # Baseline inputs are logged with every forecast, so the live-season baseline
 # comparison also uses only what was known before the weather.
-BASELINE_LOG = ["ssp_max_1h", "ssp_max_3h", "hrrr_vis_min_1h", "hrrr_vis_min_3h", "persist_vis_min_60"]
+BASELINE_LOG = ["ssp_max_1h", "ssp_max_3h", "hrrr_vis_min_1h", "hrrr_vis_min_3h", "persist_vis_min_60",
+                "hrrr_vis_min_1h_n10", "hrrr_vis_min_1h_n25", "hrrr_vis_min_3h_n10", "hrrr_vis_min_3h_n25"]
 LOG_COLUMNS = (["issue_utc", "written_utc", "station", "hrrr_cycle_utc", "hrrr_fh_used",
                 "metar_latest_utc", "model_sha256", "code_commit", "late"] + [f"p_{h}" for h in HORIZONS]
                + [f"gbm_p_{h}" for h in HORIZONS] + BASELINE_LOG)
@@ -201,10 +202,13 @@ def fetch_hrrr_points(client, issue: datetime, st: pd.DataFrame, grid_cache: dic
             grib, recs = hrrr.fetch_subset(client, url, meta=meta)
             if "idx" not in grid_cache:
                 _, lat, lon = hrrr.decode(grib, recs, want_latlon=True)
-                grid_cache.update(idx=hrrr.nearest_indices(lat, lon, st["lat"].to_numpy(), st["lon"].to_numpy()),
-                                  lat=lat, lon=lon)
+                near = hrrr.nearest_indices(lat, lon, st["lat"].to_numpy(), st["lon"].to_numpy())
+                grid_cache.update(idx=near, lat=lat, lon=lon,
+                                  nbhd={r: hrrr.neighbour_indices(lat, lon, st["lat"].to_numpy(),
+                                                                  st["lon"].to_numpy(), r, near)
+                                        for r in hrrr.NBHD_RADII_KM})
             frames.append(hrrr.extract_points(grib, recs, grid_cache["idx"], st["station"].tolist(), cyc, fh,
-                                              grid_cache["lat"], grid_cache["lon"]))
+                                              grid_cache["lat"], grid_cache["lon"], grid_cache.get("nbhd")))
         except Exception as e:  # noqa: BLE001
             posted.append({"fh": fh, "url": url, "error": repr(e)[:200]})
             continue

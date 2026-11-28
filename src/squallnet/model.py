@@ -9,6 +9,10 @@
   (the SSP's wet-bulb > 1 C cut-off becomes a learned, smooth gate).
 - h: an unconstrained small MLP on recent changes (pressure jump, temperature
   drop, wind shift, upstream stations): the "trigger" that times the front.
+  It has one output per horizon segment (revised 2026-11-27, before any model
+  output: a single output only scaled a fixed hazard shape, so the model could
+  not say "the front arrives in 2 h, not now"). The ingredient terms stay
+  shared across segments (the environment), so the SSP structure is kept.
 - c_j: one offset per horizon segment [0,30], [30,60], [60,120], [120,180] min.
 - P(onset within k) = 1 - exp(-sum of segment hazard x segment length), so
   the four probabilities can only increase with horizon.
@@ -112,7 +116,7 @@ class SquallNet(nn.Module):
         self.g = nn.ModuleDict({k: MonotoneNet(cfg.hidden, cfg.monotone) for k in cfg.ingredients}) \
             if cfg.use_ingredients else nn.ModuleDict()
         self.h = nn.Sequential(nn.Linear(n_trigger_in, cfg.trigger_hidden), nn.Tanh(),
-                               nn.Linear(cfg.trigger_hidden, 1)) if n_trigger_in else None
+                               nn.Linear(cfg.trigger_hidden, len(HORIZONS))) if n_trigger_in else None
         if self.h is not None:
             nn.init.normal_(self.h[2].weight, std=0.01)   # trigger also starts near zero
             nn.init.zeros_(self.h[2].bias)
@@ -121,18 +125,19 @@ class SquallNet(nn.Module):
         self.register_buffer("seg_hours", torch.tensor(np.diff(SEG_EDGES_MIN) / 60.0, dtype=torch.float32))
 
     def log_hazard(self, xi, xt):
+        """Log hazard per segment, shape (n, 4)."""
         lh = self.bias.expand(xi.shape[0]).clone()
         for j, k in enumerate(self.cfg.ingredients):
             if k in self.g:
                 lh = lh + self.g[k](DIRECTION[k] * xi[:, j])
+        lh = lh[:, None] + self.seg[None, :]
         if self.h is not None:
-            lh = lh + self.h(xt).squeeze(-1)
+            lh = lh + self.h(xt)
         return lh
 
     def segment_hazards(self, xi, xt):
         """Cumulative hazard contributed by each segment, shape (n, 4)."""
-        lh = self.log_hazard(xi, xt)[:, None] + self.seg[None, :]
-        return torch.exp(lh) * self.seg_hours[None, :]
+        return torch.exp(self.log_hazard(xi, xt)) * self.seg_hours[None, :]
 
     def probs(self, xi, xt):
         H = torch.cumsum(self.segment_hazards(xi, xt), dim=1)
@@ -238,6 +243,8 @@ def fit(train: pd.DataFrame, valid: pd.DataFrame, cfg: ModelConfig = ModelConfig
             bad += 1
             if bad >= cfg.patience:
                 break
+    if best_state is None:
+        raise RuntimeError("validation loss was never finite: check the calibration-winter features")
     m.net.load_state_dict(best_state)
     log(f"stopped at epoch {ep + 1}, best validation loss {best:.5f}")
     return m

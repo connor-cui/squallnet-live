@@ -27,8 +27,15 @@ STATION_TRIGGER = ["vis_last", "vis_min_60", "dtemp_60", "dpres_60", "dpres_180"
                    "gust_last", "wshift_60", "snow_60", "dewdep_last"]
 UPSTREAM = ["up_vis_min_60", "up_n_snow_lowvis_60", "up_dtemp_min_60", "up_n"]
 TRIGGER = STATION_TRIGGER + UPSTREAM
-BASELINE = ["ssp_max_3h", "ssp_max_1h", "hrrr_vis_min_1h", "hrrr_vis_min_3h", "persist_vis_min_60"]
-EXTRA = ["hrrr_refc_max_3h", "hrrr_csnow_max_3h", "t850_c"]
+BASELINE = ["ssp_max_3h", "ssp_max_1h", "hrrr_vis_min_1h", "hrrr_vis_min_3h", "persist_vis_min_60",
+            # neighbourhood HRRR visibility (min within 10 / 25 km), added 2026-11-27
+            # before any model output: pre-registered HRRR baselines alongside the point value
+            "hrrr_vis_min_1h_n10", "hrrr_vis_min_1h_n25", "hrrr_vis_min_3h_n10", "hrrr_vis_min_3h_n25"]
+EXTRA = ["hrrr_refc_max_3h", "hrrr_csnow_max_3h", "t850_c", "hrrr_refc_max_3h_n25", "hrrr_csnow_max_3h_n25"]
+# METARs observed in the last OBS_CUTOFF_MIN minutes before the issue time are
+# not used, in training or live: the live job often has not received them yet
+# (audit 2026-11-27: 3.6 % of reports fall at :15-:20). AI-assisted (Claude).
+OBS_CUTOFF_MIN = 10
 ALL = INGREDIENTS + TRIGGER + BASELINE + EXTRA
 
 
@@ -53,10 +60,12 @@ def _reference(o: pd.DataFrame, t_last: pd.Timestamp, col: str):
 
 
 def station_obs_features(obs: pd.DataFrame, issue: pd.Timestamp) -> dict:
-    """obs: one station's standard METAR frame. Only rows at or before issue."""
+    """obs: one station's standard METAR frame. Only rows observed at or before
+    issue - OBS_CUTOFF_MIN are used."""
     f = dict.fromkeys(STATION_TRIGGER, np.nan)
-    o = obs.loc[issue - pd.Timedelta(minutes=REF_MAX_AGE + WINDOW_MIN): issue]
-    win = o.loc[issue - pd.Timedelta(minutes=WINDOW_MIN): issue]
+    cut = issue - pd.Timedelta(minutes=OBS_CUTOFF_MIN)
+    o = obs.loc[issue - pd.Timedelta(minutes=REF_MAX_AGE + WINDOW_MIN): cut]
+    win = o.loc[issue - pd.Timedelta(minutes=WINDOW_MIN): cut]
     if len(win) == 0:
         return f
     t_last = win.index[-1]
@@ -136,8 +145,10 @@ def hrrr_window_features(points: pd.DataFrame, issue: pd.Timestamp, horizon_min:
     """points: this station's HRRR rows (columns cycle, valid, and
     hrrr.ingredients_frame outputs). Uses only the usable cycle at `issue`
     and forecast hours valid in [issue hour, issue + horizon]. Ingredients are
-    taken at the forecast hour with the highest SSP."""
-    f = dict.fromkeys(INGREDIENTS + BASELINE[:4] + EXTRA + ["wdir_0_2km"], np.nan)
+    taken at the forecast hour valid nearest issue + 60 min (revised 2026-11-27,
+    before any model output: was the hour with the highest SSP, which could use
+    an environment 3 h ahead and broke ties arbitrarily where SSP = 0)."""
+    f = dict.fromkeys(INGREDIENTS + [c for c in BASELINE if c != "persist_vis_min_60"] + EXTRA + ["wdir_0_2km"], np.nan)
     if points is None or len(points) == 0:
         return f
     cyc = pd.Timestamp(hrrr.usable_cycle(issue.to_pydatetime()))
@@ -145,7 +156,7 @@ def hrrr_window_features(points: pd.DataFrame, issue: pd.Timestamp, horizon_min:
     p = p[(p["valid"] >= issue.floor("h")) & (p["valid"] <= issue + pd.Timedelta(minutes=horizon_min))]
     if p.empty:
         return f
-    row = p.loc[p["ssp"].fillna(-1).idxmax()]
+    row = p.loc[(p["valid"] - (issue + pd.Timedelta(minutes=60))).abs().idxmin()]
     f["instability"] = -row["dthetae_0_2km"]   # larger = more unstable
     f["rh_0_2km"] = row["rh_0_2km"]
     f["wind_0_2km"] = row["wind_0_2km"]
@@ -159,6 +170,13 @@ def hrrr_window_features(points: pd.DataFrame, issue: pd.Timestamp, horizon_min:
     f["hrrr_vis_min_3h"] = p["hrrr_vis_mi"].min()
     f["hrrr_refc_max_3h"] = p["hrrr_refc_dbz"].max()
     f["hrrr_csnow_max_3h"] = p["hrrr_csnow"].max()
+    for r_km in (10, 25):
+        if f"hrrr_vis_n{r_km}_mi" in p:
+            f[f"hrrr_vis_min_1h_n{r_km}"] = h1[f"hrrr_vis_n{r_km}_mi"].min()
+            f[f"hrrr_vis_min_3h_n{r_km}"] = p[f"hrrr_vis_n{r_km}_mi"].min()
+    if "hrrr_refc_n25_dbz" in p:
+        f["hrrr_refc_max_3h_n25"] = p["hrrr_refc_n25_dbz"].max()
+        f["hrrr_csnow_max_3h_n25"] = p["hrrr_csnow_n25"].max()
     return f
 
 

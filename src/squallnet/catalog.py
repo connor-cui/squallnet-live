@@ -38,7 +38,10 @@ def label_version(p: LabelParams, cal_path: Path | None = None,
     cal_path = Path(cal_path) if cal_path else asos1min.VIS_CAL_PATH
     h.update(cal_path.read_bytes() if cal_path.exists() else b"no-calibration")
     if sector_table is not None:
-        h.update(sector_table.sort_values("station").to_csv(index=False).encode())
+        # Line ending pinned to CRLF (the value the frozen label was built with on
+        # Windows), so the hash is the same on every OS (audit 2026-11-27;
+        # AI-assisted (Claude), see ai_log.md). Same bytes as before on Windows.
+        h.update(sector_table.sort_values("station").to_csv(index=False, lineterminator="\r\n").encode())
     return h.hexdigest()[:16]
 
 

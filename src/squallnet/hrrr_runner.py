@@ -54,10 +54,12 @@ def run_tasks(tasks: pd.DataFrame, stations: pd.DataFrame, out_dir: Path, worker
     lat, lon = grid(todo, out_dir, make_client, wanted=wanted)
     idx = hrrr.nearest_indices(lat, lon, stations["lat"].to_numpy(), stations["lon"].to_numpy())
     names = stations["station"].tolist()
+    nbhd = {r: hrrr.neighbour_indices(lat, lon, stations["lat"].to_numpy(), stations["lon"].to_numpy(), r, idx)
+            for r in hrrr.NBHD_RADII_KM}   # used only for fields in hrrr.NBHD_FIELDS
 
     def one(r):
         g, rc = hrrr.fetch_subset(make_client(), r.url, wanted)
-        df = hrrr.extract_points(g, rc, idx, names, pd.Timestamp(r.cycle).to_pydatetime(), int(r.fh), lat, lon)
+        df = hrrr.extract_points(g, rc, idx, names, pd.Timestamp(r.cycle).to_pydatetime(), int(r.fh), lat, lon, nbhd)
         tmp = out_dir / (r.out + ".tmp")
         df.to_parquet(tmp, index=False)
         tmp.replace(out_dir / r.out)

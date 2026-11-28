@@ -48,6 +48,8 @@ Stage 0–1 details to look up in the official docs before relying on them:
 
 ## 5. Labels (pre-register before training)
 
+> The exact frozen definition is in `docs/label_freeze.md` (label `final-df7aa4e7ceb3`); where this planning text differs, the freeze record and the code are authoritative. For example, the frozen synoptic class is visibility ≤ 1 mi for more than **60 min** (not 3 h), and the gust signal needs a gust ≥ 25 kt **and** a rise ≥ 10 kt.
+
 Write this definition in `notebook.md`, commit it to git, and record the commit hash before you look at any model results.
 
 - **Onset:** 1-minute visibility falls from ≥3 mi to ≤0.5 mi within 30 min, precipitation type is snow, and no snow in the prior 60 min (sudden onset).
@@ -100,6 +102,16 @@ Expected volume (extrapolated, not counted): about 400–1,200 strict squall eve
   - **Scoring (`dataset.subset_targets`):** at horizon h, an issue time is positive if a fast-fall strict onset falls in (issue, issue + h]. It is masked if only a slower-fall strict onset does: a masked time counts as neither a hit, a miss nor a false alarm. The in-event and data-outage masks still apply.
   - Report both the full-label and the subset results. The rule uses only catalog columns, so it applies unchanged to the G2 check, the holdout and the live season.
 - **Statistics:** bootstrap confidence intervals resampled by event day; Diebold–Mariano test for paired comparisons.
+- **Method revisions pre-registered 2026-11-27, before any model output** (audit, `results/stage2_audit_20261127.md`; AI-assisted, see `ai_log.md`):
+  - **Thresholds:** max-CSI thresholds are searched exactly over every distinct score. The 200-quantile grid stopped at the 99.99th percentile, where rare-event optima lie.
+  - **HRRR visibility baseline:** scored at the grid point and as the minimum within 10 and 25 km. G2 must beat all three.
+  - **Calibration:** Platt (logistic), not isotonic. It is strictly increasing, so it keeps the ranking used for CSI, and with about 47 calibration events it has 2 parameters per horizon.
+  - **Model:** the trigger has one output per horizon segment, so it can shift risk between horizons, not only scale it. Ingredients are taken at the HRRR hour valid nearest issue + 60 min.
+  - **METARs:** reports in the 10 minutes before the issue time are not used, in training or live.
+  - **Lead time:** reported for every method, each at its own 180-min threshold chosen by max CSI on 2023–24, with day-bootstrap intervals.
+  - **NWS comparison:** both sides use the same eligible onsets. The model's false-alarm rate is counted per alert object (a run of consecutive alerting hours at a station) and matched to the NWS per-warning rate.
+  - **High-confidence subset:** scored in the same run as the full label.
+  - **Live bootstrap:** one stratum (strata taken from outcomes made intervals too narrow).
 - **Ablations:** remove learned ingredients, trigger, monotonic constraints, upstream inputs.
 - **Expected results (audit estimates):** CSI ≥2× HRRR visibility (85–90% chance); ≥1.5× SSP (75–80%); about a tie with LAMP (40–50% to beat it). If LAMP ties, lead with lead time to onset and interpretability.
 

@@ -157,3 +157,40 @@ def parse_metar_csv(text: str) -> pd.DataFrame:
     t = pd.to_datetime(df["valid"], format="%Y-%m-%d %H:%M", utc=True)
     v = pd.to_numeric(df["vsby"].replace({"M": None, "": None}), errors="coerce")
     return pd.DataFrame({"vis_mi": v.to_numpy()}, index=pd.DatetimeIndex(t, name="valid")).dropna()
+
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+def sqw_path(winter: int) -> Path:
+    if winter in config.SPLITS["holdout"]:
+        return config.HOLDOUT / "sqw" / f"sbw_{winter}.geojson"
+    return config.RAW_SQW / f"sbw_{winter}.geojson"
+
+
+def download_sqw_winter(client: PoliteClient, winter: int, holdout: bool = False) -> Path | None:
+    """Snow Squall Warning polygons issued in one winter, from IEM
+    /api/1/vtec/sbw_interval.geojson (params begints inclusive, endts exclusive,
+    ph=SQ; only_new defaults to true, so each warning's issuance polygon only;
+    checked in IEM's OpenAPI spec 2026-11-27). One request per winter."""
+    import json
+    from .sqw import SBW_URL
+    if not holdout:
+        config.assert_not_holdout([winter])
+    out = sqw_path(winter)
+    if out.exists() and out.stat().st_size > 0:
+        return None
+    lo, hi = config.winter_bounds(winter)
+    r = client.get(SBW_URL, {"begints": lo.strftime("%Y-%m-%dT%H:%MZ"),
+                             "endts": hi.strftime("%Y-%m-%dT%H:%MZ"), "ph": "SQ"})
+    gj = json.loads(r.text)
+    feats = gj.get("features") if isinstance(gj, dict) else None
+    if feats is None:
+        raise RuntimeError(f"unexpected SBW response for {winter}: {r.text[:200]!r}")
+    bad = {f.get("properties", {}).get("phenomena") for f in feats} - {"SQ"}
+    if bad:
+        raise RuntimeError(f"SBW response for {winter} has other phenomena {sorted(bad)}: ph filter ignored?")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_bytes(r.content)
+    tmp.replace(out)
+    log.info("SQW %s: %d warnings -> %s", winter, len(feats), out)
+    return out

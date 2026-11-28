@@ -21,10 +21,27 @@ RESULT_NAME = re.compile(r"^(hrrr_w\d{4}_\d{10}_f\d{2}|lake_\d{10}_f\d{2})\.parq
 BUNDLE_INPUTS = ("data/processed/stations_v1.csv", "data/processed/lake_points.csv")
 
 
-def make_bundle(root: Path, out_zip: Path, task_files: list[str]) -> list[str]:
+def code_version(root: Path) -> dict:
+    """git HEAD and whether tracked files differ from it (bundle provenance,
+    audit 2026-11-27). AI-assisted (Claude), see ai_log.md."""
+    import subprocess
+    run = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
+    head = run("rev-parse", "HEAD")
+    dirty = run("status", "--porcelain", "--untracked-files=no")
+    return {"commit": head.stdout.strip() if head.returncode == 0 else None,
+            "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None}
+
+
+def make_bundle(root: Path, out_zip: Path, task_files: list[str], allow_dirty: bool = False) -> list[str]:
     """Zip src/ (Python files only), requirements.txt, the station and lake-point
-    tables and the task files, under the top folder squallnet-live/."""
+    tables and the task files, under the top folder squallnet-live/, plus
+    BUNDLE_VERSION.json (git commit; refuses uncommitted changes unless
+    allow_dirty, so every result can be traced to committed code)."""
+    import json
     root = Path(root)
+    ver = code_version(root)
+    if ver["dirty"] and not allow_dirty:
+        raise RuntimeError("uncommitted changes in tracked files: commit first, so the bundle matches a commit")
     names = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "src").rglob("*.py"))
     names += ["requirements.txt", *BUNDLE_INPUTS, *task_files]
     missing = [n for n in names if not (root / n).exists()]
@@ -34,6 +51,7 @@ def make_bundle(root: Path, out_zip: Path, task_files: list[str]) -> list[str]:
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
         for n in names:
             z.write(root / n, "squallnet-live/" + n)
+        z.writestr("squallnet-live/BUNDLE_VERSION.json", json.dumps({**ver, "task_files": task_files}, indent=1))
     return names
 
 
@@ -63,12 +81,21 @@ def bundle_new(out_dir: Path, zip_dir: Path, tag: str) -> int:
 
 def restore(zip_dir: Path, out_dir: Path) -> int:
     """Put saved results back in out_dir (on Colab, after a disconnect)."""
-    return import_results(sorted(Path(zip_dir).glob("part_*.zip")), out_dir)
+    return import_results(sorted(Path(zip_dir).glob("part_*.zip")), out_dir, check_columns=False)  # v2 folder only
 
 
-def import_results(zips, dest: Path) -> int:
+def _has_nbhd(data: bytes) -> bool:
+    import io
+    import pyarrow.parquet as pq
+    from . import hrrr
+    names = set(pq.read_schema(io.BytesIO(data)).names)
+    return all(hrrr.nbhd_col(k, a, r) in names for k, a in hrrr.NBHD_FIELDS.items() for r in hrrr.NBHD_RADII_KM)
+
+
+def import_results(zips, dest: Path, check_columns: bool = True) -> int:
     """Extract result files from the zips into dest. Members with any other
-    name (folders, '..', other file types) are refused."""
+    name (folders, '..', other file types) are refused, and so are HRRR
+    station files without the neighbourhood columns (added 2026-11-27)."""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     n = 0
@@ -77,6 +104,12 @@ def import_results(zips, dest: Path) -> int:
             bad = [m.filename for m in z.infolist() if not RESULT_NAME.match(m.filename)]
             if bad:
                 raise ValueError(f"{zp}: unexpected members {bad[:5]}; nothing extracted")
+            if check_columns:
+                old = [m.filename for m in z.infolist()
+                       if m.filename.startswith("hrrr_") and not _has_nbhd(z.read(m))]
+                if old:
+                    raise ValueError(f"{zp}: {len(old)} files lack the neighbourhood columns (made by an older "
+                                     f"bundle), e.g. {old[:3]}; nothing extracted")
     for zp in zips:
         with zipfile.ZipFile(zp) as z:
             for m in z.infolist():

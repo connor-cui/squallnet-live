@@ -349,7 +349,8 @@ def cmd_lake_tasks(a):
     # Lake-surface points (AI-assisted (Claude), 2026-11-27): static, so kept in processed/.
     lp = config.PROCESSED / "lake_points.csv"
     if not lp.exists():
-        from .lakes import lake_points, load_lake_polygons
+        from .lakepoints import lake_points
+        from .lakes import load_lake_polygons
         lake_points(load_lake_polygons(Path(a.lakes))).to_csv(lp, index=False)
         print(f"lake surface points -> {lp}")
     out = _base(a) / f"lake_hrrr_tasks{sfx}.csv"
@@ -401,7 +402,7 @@ def cmd_sample_days(a):
     d.to_csv(out, index=False)
     if a.holdout:
         print(f"holdout day sample written -> {out}"); return
-    print(f"{int(d['event_day'].sum())} event days + {int((~d['event_day']).sum())} sampled days -> {out}")
+    print(", ".join(f"{k}: {v}" for k, v in d["stratum"].value_counts().items()) + f" days -> {out}")
 
 
 def cmd_hrrr_tasks(a):
@@ -457,6 +458,23 @@ def cmd_metar(a):
     c = PoliteClient()
     n = sum(download_metar_winter(c, s, w) is not None for w in a.winters for s in _stations(a))
     print(f"downloaded {n} station-winters of METARs")
+
+
+# AI-assisted (Claude), 2026-11-27, see ai_log.md
+def cmd_sqw(a):
+    from .download import download_sqw_winter
+    from .netclient import PoliteClient
+    c = PoliteClient()
+    for w in a.winters:
+        p = download_sqw_winter(c, w, holdout=a.holdout)
+        print(w, "already there" if p is None else f"saved {p}")
+
+
+def cmd_provenance(a):
+    """AI-assisted (Claude), 2026-11-27, see ai_log.md."""
+    from .provenance import write_all
+    for d, n in write_all().items():
+        print(f"{d}: {n} files -> data/provenance/{d}_manifest.csv")
 
 
 def cmd_features(a):
@@ -698,6 +716,11 @@ def main(argv=None):
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_import)
     p = sub.add_parser("metar-download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_metar)
+    sub.add_parser("provenance", help="manifests (size, SHA-256, time) of every raw data file -> data/provenance/"
+                   ).set_defaults(f=cmd_provenance)
+    p = sub.add_parser("sqw-download", help="Snow Squall Warning polygons per winter (IEM)")
+    p.add_argument("--winters", type=int, nargs="+", required=True); p.add_argument("--holdout", **hold)
+    p.set_defaults(f=cmd_sqw)
     p = sub.add_parser("build-features"); p.add_argument("--winter", type=int)
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_features)
     p = sub.add_parser("train"); p.add_argument("--seed", type=int, default=0); p.set_defaults(f=cmd_train)

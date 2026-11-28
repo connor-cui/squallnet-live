@@ -27,8 +27,7 @@ from .live import ON_TIME_MIN, load_logs
 
 LIVE_LAMP_CATEGORY = 2
 LAMP_LATENCY_MIN = 30          # UNVERIFIED; same assumption as lamp.py
-METHODS_LIVE = {"model": "p_60", "lightgbm": "gbm_p_60", "ssp": "ssp_score_1h",
-                "hrrr_vis": "hrrr_vis_score_1h", "persistence": "persist_score"}
+METHODS_LIVE = evaluate.methods("p_{h}", "gbm_p_{h}", 60)
 
 
 def _sha(p: Path) -> str:
@@ -60,27 +59,16 @@ def score_methods(df: pd.DataFrame, thresholds: dict, methods: dict, horizon: in
     """Contingency + day-bootstrap CI for each method, on rows where every
     method has a score (same rows for all)."""
     y = f"y_{horizon}"
+    # a method with no scores at all (e.g. a column the log did not carry yet)
+    # is reported as unavailable instead of emptying the paired rows
+    missing = [k for k, c in methods.items() if k != "model" and (c not in df or df[c].isna().all())]
+    methods = {k: c for k, c in methods.items() if k not in missing}
     d = df.dropna(subset=list(methods.values()))
-    out = {"rows_used": [len(d), len(df)], "methods": {}}
+    out = {"rows_used": [len(d), len(df)], "methods": {}, "unavailable_methods": missing}
     if len(d) == 0 or d[y].sum() == 0:
         out["note"] = "no rows with every score and at least one onset"
         return out
-    for k, c in methods.items():
-        thr = thresholds[k]
-        m = evaluate.contingency(d[c], d[y], d["weight"], thr)
-        dist = evaluate.day_bootstrap(d, lambda s: evaluate.contingency(s[c], s[y], s["weight"], thr)["csi"],
-                                      n_boot, seed)
-        out["methods"][k] = {**m, "threshold": thr, "csi_ci95": evaluate.ci(dist)}
-    mc = methods["model"]
-    for k, c in methods.items():
-        if k == "model":
-            continue
-
-        def diff(s, c=c, k=k):
-            return (evaluate.contingency(s[mc], s[y], s["weight"], thresholds["model"])["csi"]
-                    - evaluate.contingency(s[c], s[y], s["weight"], thresholds[k])["csi"])
-        out["methods"][k]["model_minus_this_csi"] = float(diff(d))
-        out["methods"][k]["model_minus_this_ci95"] = evaluate.ci(evaluate.day_bootstrap(d, diff, n_boot, seed))
+    out["methods"] = evaluate.scores_table(d, thresholds, methods, y, n_boot, seed)
     return out
 
 
@@ -103,10 +91,10 @@ def live_frame(log_dirs, catalog: pd.DataFrame, coverage: pd.DataFrame, model_sh
     df = pd.concat([rows, t.drop(columns=["station", "issue"])], axis=1)
     df = df[~df["in_event"] & df["label_ok"]].reset_index(drop=True)
     df["weight"] = 1.0                       # every live hour is scored, no sampling
-    df["event_day"] = _day_flags(df) if len(df) else pd.Series(dtype=bool)
-    df["ssp_score_1h"] = df["ssp_max_1h"]
-    df["hrrr_vis_score_1h"] = -df["hrrr_vis_min_1h"]
-    df["persist_score"] = -df["persist_vis_min_60"]
+    # one bootstrap stratum: strata taken from outcomes would fix the number of
+    # event days in every resample (CIs too narrow; audit 2026-11-27)
+    df["event_day"] = True
+    df = evaluate.add_baseline_scores(df)
     return df
 
 
@@ -217,25 +205,20 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     fp = features_path(config.SPLITS["holdout"][0])
     m, g, cals = load_bundle(model_dir)
     df = score_frame(pd.read_parquet(fp), m, g, cals)
+    from . import report
     thr = dict(g2["thresholds_from_calibration"])
-    methods = {"model": "model_p60", "ssp": "ssp_score_1h", "hrrr_vis": "hrrr_vis_score_1h",
-               "persistence": "persist_score", "lightgbm": "gbm_p60"}
+    meths = evaluate.methods(horizon=60)
     res = {"run_utc": _now(), "model_sha256": g2["model_sha256"], "features_sha256": _sha(fp),
            "label_version": freeze["label_version"], "g2_report": Path(g2_report_path).name,
-           **score_methods(df, thr, methods, n_boot=n_boot)}
-    common = df.dropna(subset=list(methods.values()))
-    res["brier_60"] = {k: evaluate.brier(common[c], common["y_60"], common["weight"])
-                       for k, c in (("model", "model_p60"), ("lightgbm", "gbm_p60"))}
+           "thresholds_from_calibration": thr, **score_methods(df, thr, meths, n_boot=n_boot)}
+    report.full_report(None, df, hcat, res, n_boot, 0, config.RESULTS / "tables", "holdout_2025_26",
+                       "Held-out winter 2025-26 (scored once)",
+                       thr180=g2["lead_time"]["thresholds_180_from_calibration"])
+    common = df.dropna(subset=list(meths.values()))
     res["dm_brier_model_vs_lightgbm"] = evaluate.diebold_mariano(
         (common["model_p60"] - common["y_60"]) ** 2, (common["gbm_p60"] - common["y_60"]) ** 2,
         pd.to_datetime(common["issue"], utc=True).dt.normalize(), common["weight"])
-    res["reliability_60_model"] = evaluate.reliability(common["model_p60"], common["y_60"],
-                                                       common["weight"]).to_dict("records")
-    strict = hcat[hcat["strict"].astype(bool)]
-    lt = evaluate.lead_times(common, "model_p180", thr["model"])
-    res["lead_time_min"] = {"onsets_in_sample": int(len(lt)), "detected": int(lt.notna().sum()),
-                            "median_detected": float(lt.median()) if lt.notna().any() else None,
-                            "strict_onsets_in_winter": int(len(strict))}
+    res["strict_onsets_in_winter"] = int(hcat["strict"].astype(bool).sum())
     if warnings is not None:
         st = pd.read_csv(stations_csv)
         cov_p = config.HOLDOUT / "onemin_coverage.parquet"
@@ -259,7 +242,7 @@ def ablations(seeds=(0, 1, 2), n_boot: int = 500, log=print, model_dir: Path | N
     2023-24, comparison on 2024-25, for several seeds so training noise shows.
     2024-25 was already used for G2: this is a retrospective analysis. Five
     variants x seeds is heavy on a 6 GB laptop; Colab is a good place for it."""
-    from .evaluate import IsotonicCalibrator
+    from .evaluate import PlattCalibrator
     from .model import ModelConfig, fit
     from .pipeline import features_path
     base = {}
@@ -278,7 +261,7 @@ def ablations(seeds=(0, 1, 2), n_boot: int = 500, log=print, model_dir: Path | N
     for sd in seeds:
         for name, kw in ABLATIONS.items():
             m = fit(tr, ca, ModelConfig(**{**base, **kw, "seed": sd}), log=log)
-            cal = IsotonicCalibrator().fit(m.predict(ca), ca)
+            cal = PlattCalibrator().fit(m.predict(ca), ca)
             ca[f"{name}_p60"] = cal.transform(m.predict(ca))["p_60"].to_numpy()
             ev[f"{name}_p60"] = cal.transform(m.predict(ev))["p_60"].to_numpy()
         thr = {n: evaluate.best_csi_threshold(ca[f"{n}_p60"], ca["y_60"], ca["weight"]) for n in ABLATIONS}
@@ -398,15 +381,70 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
         hit = allstrict[allstrict["station"].isin(inside) & (on_all >= w["begin"]) & (on_all <= w["end"])]
         n_fa += hit.empty
     nws_far = n_fa / n_w if n_w else float("nan")
-    res = {"eligible_events": int(len(cat)), "nws": {"pod": float(cat["warned"].mean()), "far": nws_far,
-           "warnings_with_station": n_w, "warnings_skipped_no_station_or_data": n_skipped}}
-    if not np.isnan(nws_far):
-        thr = evaluate.threshold_for_far(frame[score_col], frame["y_60"], frame["weight"], nws_far)
-        lt = evaluate.lead_times(frame, score_col, thr, y_col="y_60", onsets=cat[["station", "onset"]])
-        keys = set(zip(cat["station"], pd.to_datetime(cat["onset"], utc=True).dt.round("min")))
-        lt = lt[[k in keys for k in lt.index]]
-        res["model"] = {"threshold": thr, "far": evaluate.contingency(frame[score_col], frame["y_60"],
-                                                                     frame["weight"], thr)["far"],
-                        "pod": float(lt.notna().mean()) if len(lt) else float("nan")}
-    res["note"] = "NWS FAR is per warning polygon; model FAR per station-hour (approximate match)."
+    # Revised after the 2026-11-27 audit (AI-assisted (Claude), see ai_log.md):
+    # (1) both sides are scored on the same eligible onsets: those with at least
+    #     one scoreable model row in the 60 min before onset;
+    # (2) the model's FAR is counted per alert object (a run of consecutive
+    #     hourly issues at a station over the threshold), like NWS's per warning;
+    # (3) the threshold is the one with the highest POD whose object FAR is at
+    #     or below the NWS FAR.
+    ft = pd.to_datetime(frame["issue"], utc=True)
+    best = {}
+    for (st, t), sc in zip(zip(frame["station"], ft), frame[score_col]):
+        best.setdefault(st, []).append((t, sc))
+    win = []
+    for st, on in zip(cat["station"], pd.to_datetime(cat["onset"], utc=True)):
+        vals = [sc for t, sc in best.get(st, []) if on - pd.Timedelta(minutes=60) <= t < on and pd.notna(sc)]
+        win.append(max(vals) if vals else np.nan)
+    cat["model_best_60"] = win
+    sc_cat = cat[cat["model_best_60"].notna()]
+    res = {"eligible_events": int(len(cat)), "eligible_events_scoreable": int(len(sc_cat)),
+           "nws": {"pod": float(sc_cat["warned"].mean()) if len(sc_cat) else float("nan"),
+                   "pod_all_eligible": float(cat["warned"].mean()), "far": nws_far,
+                   "warnings_with_station": n_w, "warnings_skipped_no_station_or_data": n_skipped}}
+    if not np.isnan(nws_far) and len(sc_cat):
+        chosen = None
+        for thr in sorted(sc_cat["model_best_60"].unique()):       # low threshold = high POD
+            far, n_obj = alert_object_far(frame, score_col, thr, allstrict)
+            if n_obj and far <= nws_far:
+                chosen = (thr, far, n_obj)
+                break
+        if chosen is None:
+            res["model"] = {"note": "no threshold reaches the NWS false-alarm rate"}
+        else:
+            thr, far, n_obj = chosen
+            res["model"] = {"threshold": float(thr), "far_objects": float(far), "alert_objects": int(n_obj),
+                            "pod": float((sc_cat["model_best_60"] >= thr).mean())}
+    res["note"] = ("Same eligible onsets for both (a scoreable model row in the 60 min before onset). "
+                   "NWS FAR per warning; model FAR per alert object (consecutive hourly issues over the "
+                   "threshold at one station; false alarm if no strict onset from its first issue to 60 min "
+                   "after its last). Model alert objects are weighted by day weight (day sample).")
     return res
+
+
+def alert_object_far(frame: pd.DataFrame, score_col: str, thr: float, strict: pd.DataFrame,
+                     horizon_min: int = 60) -> tuple[float, int]:
+    """Weighted FAR over alert objects and their count. An object is a run of
+    issues at one station with score >= thr, consecutive hours (gap <= 60
+    min). False alarm if no strict onset in (first issue, last issue + horizon].
+    Each object carries the largest row weight in it (its day's weight)."""
+    # AI-assisted (Claude), 2026-11-27, see ai_log.md
+    f = frame.loc[frame[score_col] >= thr, ["station", "issue", "weight"]].copy()
+    if f.empty:
+        return float("nan"), 0
+    f["issue"] = pd.to_datetime(f["issue"], utc=True)
+    f = f.sort_values(["station", "issue"])
+    new = (f["station"] != f["station"].shift()) | (f["issue"].diff() > pd.Timedelta(minutes=60))
+    f["obj"] = new.cumsum()
+    o = f.groupby("obj").agg(station=("station", "first"), t0=("issue", "first"), t1=("issue", "last"),
+                             w=("weight", "max"))
+    on = strict.assign(onset=pd.to_datetime(strict["onset"], utc=True)).groupby("station")["onset"]
+    on = {s: np.sort(g.dt.tz_convert(None).to_numpy()) for s, g in on}
+    fa = np.zeros(len(o), bool)
+    for j, r in enumerate(o.itertuples(index=False)):
+        ts = on.get(r.station)
+        lo = r.t0.tz_convert(None).to_datetime64()
+        hi = (r.t1 + pd.Timedelta(minutes=horizon_min)).tz_convert(None).to_datetime64()
+        fa[j] = ts is None or not ((ts > lo) & (ts <= hi)).any()
+    w = o["w"].to_numpy(float)
+    return float(w[fa].sum() / w.sum()), int(len(o))

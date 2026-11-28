@@ -93,6 +93,17 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
   - GLSEA unreachable; the final lake rule uses HRRR's lake surface temperature instead (plan section 5).
   - Final lake rule applied and audited (`results/stage2_lake_final.md`): 139 lake-effect events, 0 unknown; **237 strict events** (train 134, calibrate 47, G2 check 56; 153 fast-fall), label `final-df7aa4e7ceb3`, **frozen 2026-11-27** (`docs/label_freeze.md`, tag `label-final`). Day sample drawn (seed 20261127): 84 event + 200 other days, 27,264 HRRR files (~744 GB to fetch).
   - HRRR training extraction moved to Colab (faster, same results): `colab-bundle` makes `data/interim/colab/squallnet_colab.zip`; `notebooks/hrrr_extract.ipynb` now runs the same `hrrr-extract` command and saves zip bundles to Drive; `hrrr-import` brings them back. Rehearsed locally on 3 real tasks. Waiting for Connor to run it.
+  - Pre-output audit (2026-11-27, `results/stage2_audit_20261127.md`), fixed before any model output:
+    - the frozen label identity is reproducible again;
+    - the CSI threshold search is exact;
+    - HRRR neighbourhood fields are extracted;
+    - the day sample gains 2 pre-onset days (27,456 HRRR files);
+    - Platt calibration, a per-horizon trigger, and the METAR 10-minute cutoff;
+    - a fair NWS warning comparison;
+    - subset, lead-time and table outputs for every method;
+    - the Snow Squall Warning archive is downloaded;
+    - data provenance manifests.
+    The Colab bundle was rebuilt (results go to `My Drive/squallnet_hrrr_out_v2/`).
   - Details are in `results/g1_report.md`.
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
@@ -113,7 +124,8 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
 - **Connor:** runs the extraction, training and evaluation, and chooses the model settings.
 - **Gate G2:**
   - Measured at the 60-minute horizon, using the probability threshold that maximizes CSI on the 2023–24 calibration winter, applied unchanged to 2024–25.
-  - The model's CSI beats both the SSP and HRRR visibility, shown with bootstrap intervals.
+  - The model's CSI beats both the SSP and HRRR visibility, shown with bootstrap intervals. "Beats" means the paired 95% day-bootstrap interval of (model CSI − baseline CSI) is above zero.
+  - Since 2026-11-27, before any model output, HRRR visibility counts three times: at the station grid point, and as the minimum within 10 km and within 25 km. The model must beat all three, so a band displaced by a few kilometres doesn't turn HRRR into a strawman (`evaluate.G2_MUST_BEAT`, `results/stage2_audit_20261127.md`).
   - The leakage test passes.
 - **Retry rule:** G2 gets at most two attempts, each logged in `notebook.md`. If a second attempt is needed, report 2024–25 as a model-selection winter from then on. The 2025–26 held-out winter and the live season remain the clean tests.
 - The frozen model is the exact model that passed G2. It is not retrained on more winters before the freeze.
