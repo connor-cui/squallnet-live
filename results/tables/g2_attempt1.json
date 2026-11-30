@@ -1,0 +1,637 @@
+{
+  "horizon_min": 60,
+  "thresholds_from_calibration": {
+    "model": 0.5302510920093015,
+    "lightgbm": 0.011485078043947688,
+    "ssp": 4.158698792696739,
+    "hrrr_vis": -1.118468146027201,
+    "hrrr_vis_n10": -2.1126620536069356,
+    "hrrr_vis_n25": -1.242742384474668,
+    "persistence": -0.25
+  },
+  "rows_used": {
+    "calibration": [
+      246819,
+      250667
+    ],
+    "evaluation": [
+      215707,
+      218392
+    ]
+  },
+  "methods": {
+    "model": {
+      "hits": 1.0,
+      "false_alarms": 14.0,
+      "misses": 44.0,
+      "pod": 0.022222222222222223,
+      "far": 0.9333333333333333,
+      "csi": 0.01694915254237288,
+      "threshold": 0.5302510920093015,
+      "csi_ci95": [
+        0.0,
+        0.05454545454545454
+      ],
+      "pod_ci95": [
+        0.0,
+        0.080027027027027
+      ],
+      "far_ci95": [
+        0.8333333333333334,
+        1.0
+      ]
+    },
+    "lightgbm": {
+      "hits": 1.0,
+      "false_alarms": 104.44999999999999,
+      "misses": 44.0,
+      "pod": 0.022222222222222223,
+      "far": 0.9905168326220958,
+      "csi": 0.006691201070592172,
+      "threshold": 0.011485078043947688,
+      "csi_ci95": [
+        0.0,
+        0.02467257804703432
+      ],
+      "pod_ci95": [
+        0.0,
+        0.08512158054711244
+      ],
+      "far_ci95": [
+        0.964827686349435,
+        1.0
+      ],
+      "model_minus_this_ci95": [
+        -0.018454587630858842,
+        0.047619047619047616
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.01025795147178071
+    },
+    "ssp": {
+      "hits": 4.0,
+      "false_alarms": 526.925,
+      "misses": 41.0,
+      "pod": 0.08888888888888889,
+      "far": 0.9924659791872675,
+      "csi": 0.006993924028500241,
+      "threshold": 4.158698792696739,
+      "csi_ci95": [
+        0.0,
+        0.012824018610042858
+      ],
+      "pod_ci95": [
+        0.0,
+        0.20594362745098033
+      ],
+      "far_ci95": [
+        0.9859237325048887,
+        1.0
+      ],
+      "model_minus_this_ci95": [
+        -0.006514429469461034,
+        0.04207044919894775
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.00995522851387264
+    },
+    "hrrr_vis": {
+      "hits": 4.0,
+      "false_alarms": 28528.899999999994,
+      "misses": 41.0,
+      "pod": 0.08888888888888889,
+      "far": 0.9998598109550729,
+      "csi": 0.00013998789104742443,
+      "threshold": -1.118468146027201,
+      "csi_ci95": [
+        0.0,
+        0.00038374312109904217
+      ],
+      "pod_ci95": [
+        0.0,
+        0.20693247126436778
+      ],
+      "far_ci95": [
+        0.9996154822068368,
+        1.0
+      ],
+      "model_minus_this_ci95": [
+        -0.000316187181326233,
+        0.054410988590630885
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.016809164651325457
+    },
+    "hrrr_vis_n10": {
+      "hits": 22.0,
+      "false_alarms": 72444.90000000001,
+      "misses": 23.0,
+      "pod": 0.4888888888888889,
+      "far": 0.9996964131210249,
+      "csi": 0.00030349055523597076,
+      "threshold": -2.1126620536069356,
+      "csi_ci95": [
+        0.00012953178058080242,
+        0.0005443017404710677
+      ],
+      "pod_ci95": [
+        0.3331395348837211,
+        0.6251358695652173
+      ],
+      "far_ci95": [
+        0.9994554987516806,
+        0.9998704344986741
+      ],
+      "model_minus_this_ci95": [
+        -0.00047691898185169674,
+        0.054303748004998806
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.01664566198713691
+    },
+    "hrrr_vis_n25": {
+      "hits": 33.0,
+      "false_alarms": 100671.37499999997,
+      "misses": 12.0,
+      "pod": 0.7333333333333333,
+      "far": 0.9996723081792623,
+      "csi": 0.0003276527774157877,
+      "threshold": -1.242742384474668,
+      "csi_ci95": [
+        0.00015014269229383305,
+        0.0005661171008978616
+      ],
+      "pod_ci95": [
+        0.5666666666666667,
+        0.8245614035087719
+      ],
+      "far_ci95": [
+        0.99943378643522,
+        0.9998498440022714
+      ],
+      "model_minus_this_ci95": [
+        -0.0004986943302467337,
+        0.054255509857775414
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.016621499764957092
+    },
+    "persistence": {
+      "hits": 0.0,
+      "false_alarms": 8161.099999999999,
+      "misses": 45.0,
+      "pod": 0.0,
+      "far": 1.0,
+      "csi": 0.0,
+      "threshold": -0.25,
+      "csi_ci95": [
+        0.0,
+        0.0
+      ],
+      "pod_ci95": [
+        0.0,
+        0.0
+      ],
+      "far_ci95": [
+        1.0,
+        1.0
+      ],
+      "model_minus_this_ci95": [
+        0.0,
+        0.05454545454545454
+      ],
+      "model_beats_with_ci": false,
+      "model_minus_this_csi": 0.01694915254237288
+    }
+  },
+  "high_confidence_subset": {
+    "rows_used": 215687,
+    "rows_masked": 20,
+    "onset_rows": 25.0,
+    "methods": {
+      "model": {
+        "hits": 1.0,
+        "false_alarms": 14.0,
+        "misses": 24.0,
+        "pod": 0.04,
+        "far": 0.9333333333333333,
+        "csi": 0.02564102564102564,
+        "threshold": 0.5302510920093015,
+        "csi_ci95": [
+          0.0,
+          0.07407407407407407
+        ],
+        "pod_ci95": [
+          0.0,
+          0.13805418719211812
+        ],
+        "far_ci95": [
+          0.8333333333333334,
+          1.0
+        ]
+      },
+      "lightgbm": {
+        "hits": 1.0,
+        "false_alarms": 104.44999999999999,
+        "misses": 24.0,
+        "pod": 0.04,
+        "far": 0.9905168326220958,
+        "csi": 0.007724990343762071,
+        "threshold": 0.011485078043947688,
+        "csi_ci95": [
+          0.0,
+          0.028495483219078313
+        ],
+        "pod_ci95": [
+          0.0,
+          0.17391304347826086
+        ],
+        "far_ci95": [
+          0.964827686349435,
+          1.0
+        ],
+        "model_minus_this_ci95": [
+          -0.02149949252018884,
+          0.06796235994203327
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.017916035297263568
+      },
+      "ssp": {
+        "hits": 4.0,
+        "false_alarms": 526.925,
+        "misses": 21.0,
+        "pod": 0.16,
+        "far": 0.9924659791872675,
+        "csi": 0.007247361507451194,
+        "threshold": 4.158698792696739,
+        "csi_ci95": [
+          0.0,
+          0.013376777045449331
+        ],
+        "pod_ci95": [
+          0.0,
+          0.38898809523809513
+        ],
+        "far_ci95": [
+          0.9859237325048887,
+          1.0
+        ],
+        "model_minus_this_ci95": [
+          -0.006801020269266255,
+          0.06306666977196905
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.018393664133574447
+      },
+      "hrrr_vis": {
+        "hits": 1.0,
+        "false_alarms": 28528.899999999994,
+        "misses": 24.0,
+        "pod": 0.04,
+        "far": 0.9999649490534492,
+        "csi": 3.502148568146559e-05,
+        "threshold": -1.118468146027201,
+        "csi_ci95": [
+          0.0,
+          0.00011467781396228481
+        ],
+        "pod_ci95": [
+          0.0,
+          0.18181818181818182
+        ],
+        "far_ci95": [
+          0.9998852299412554,
+          1.0
+        ],
+        "model_minus_this_ci95": [
+          -9.06327214943882e-05,
+          0.07403809143431381
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.025606004155344173
+      },
+      "hrrr_vis_n10": {
+        "hits": 13.0,
+        "false_alarms": 72444.90000000001,
+        "misses": 12.0,
+        "pod": 0.52,
+        "far": 0.9998205854710115,
+        "csi": 0.00017938482045649296,
+        "threshold": -2.1126620536069356,
+        "csi_ci95": [
+          5.534575359242591e-05,
+          0.0003436291661451883
+        ],
+        "pod_ci95": [
+          0.35,
+          0.6669117647058821
+        ],
+        "far_ci95": [
+          0.9996562948468942,
+          0.9999446526766401
+        ],
+        "model_minus_this_ci95": [
+          -0.00029376369744666086,
+          0.0739921794781088
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.025461640820569148
+      },
+      "hrrr_vis_n25": {
+        "hits": 21.0,
+        "false_alarms": 100671.37499999997,
+        "misses": 4.0,
+        "pod": 0.84,
+        "far": 0.9997914439896765,
+        "csi": 0.00020854772577463693,
+        "threshold": -1.242742384474668,
+        "csi_ci95": [
+          8.266727600075377e-05,
+          0.00036952280797283095
+        ],
+        "pod_ci95": [
+          0.719857142857143,
+          0.9411764705882353
+        ],
+        "far_ci95": [
+          0.9996304526344828,
+          0.9999173296981356
+        ],
+        "model_minus_this_ci95": [
+          -0.00031937258882037056,
+          0.07395040568774978
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.025432477915251002
+      },
+      "persistence": {
+        "hits": 0.0,
+        "false_alarms": 8161.099999999999,
+        "misses": 25.0,
+        "pod": 0.0,
+        "far": 1.0,
+        "csi": 0.0,
+        "threshold": -0.25,
+        "csi_ci95": [
+          0.0,
+          0.0
+        ],
+        "pod_ci95": [
+          0.0,
+          0.0
+        ],
+        "far_ci95": [
+          1.0,
+          1.0
+        ],
+        "model_minus_this_ci95": [
+          0.0,
+          0.07407407407407407
+        ],
+        "model_beats_with_ci": false,
+        "model_minus_this_csi": 0.02564102564102564
+      }
+    }
+  },
+  "lead_time": {
+    "thresholds_180_from_calibration": {
+      "model": 0.5302510920093015,
+      "lightgbm": 0.0036177088701319802,
+      "ssp": 3.5757728063900145,
+      "hrrr_vis": -1.8019764574882684,
+      "hrrr_vis_n10": -2.174799172830669,
+      "hrrr_vis_n25": -0.8699196691322675,
+      "persistence": -0.25
+    },
+    "scoreable_onsets": 55,
+    "methods": {
+      "model": {
+        "detected": 1,
+        "onsets": 55,
+        "detected_frac": 0.01818181818181818,
+        "detected_frac_ci95": [
+          0.0,
+          0.0625
+        ],
+        "median_lead_min": 14.0,
+        "median_lead_ci95": [
+          14.0,
+          14.0
+        ]
+      },
+      "lightgbm": {
+        "detected": 15,
+        "onsets": 55,
+        "detected_frac": 0.2727272727272727,
+        "detected_frac_ci95": [
+          0.1378918495297806,
+          0.4407265907196443
+        ],
+        "median_lead_min": 105.0,
+        "median_lead_ci95": [
+          59.0,
+          130.0
+        ]
+      },
+      "ssp": {
+        "detected": 24,
+        "onsets": 55,
+        "detected_frac": 0.43636363636363634,
+        "detected_frac_ci95": [
+          0.20953752468729442,
+          0.6230020491803279
+        ],
+        "median_lead_min": 120.5,
+        "median_lead_ci95": [
+          90.0,
+          147.5
+        ]
+      },
+      "hrrr_vis": {
+        "detected": 24,
+        "onsets": 55,
+        "detected_frac": 0.43636363636363634,
+        "detected_frac_ci95": [
+          0.2777777777777778,
+          0.5286147186147185
+        ],
+        "median_lead_min": 115.0,
+        "median_lead_ci95": [
+          78.0,
+          157.0
+        ]
+      },
+      "hrrr_vis_n10": {
+        "detected": 46,
+        "onsets": 55,
+        "detected_frac": 0.8363636363636363,
+        "detected_frac_ci95": [
+          0.7291193181818182,
+          0.9166666666666666
+        ],
+        "median_lead_min": 136.5,
+        "median_lead_ci95": [
+          122.98750000000001,
+          157.0
+        ]
+      },
+      "hrrr_vis_n25": {
+        "detected": 45,
+        "onsets": 55,
+        "detected_frac": 0.8181818181818182,
+        "detected_frac_ci95": [
+          0.696969696969697,
+          0.8979591836734694
+        ],
+        "median_lead_min": 138.0,
+        "median_lead_ci95": [
+          129.0,
+          152.0
+        ]
+      },
+      "persistence": {
+        "detected": 1,
+        "onsets": 55,
+        "detected_frac": 0.01818181818181818,
+        "detected_frac_ci95": [
+          0.0,
+          0.06521739130434782
+        ],
+        "median_lead_min": 134.0,
+        "median_lead_ci95": [
+          134.0,
+          134.0
+        ]
+      }
+    }
+  },
+  "probabilistic_60": {
+    "model": {
+      "brier": 0.00010690571364404011,
+      "brier_climatology": 8.570520033333833e-05,
+      "reliability": [
+        {
+          "bin_lo": 0.0,
+          "bin_hi": 0.01,
+          "weight": 523488.70000000007,
+          "mean_forecast": 5.58724822918524e-05,
+          "observed_freq": 3.629495727414937e-05
+        },
+        {
+          "bin_lo": 0.01,
+          "bin_hi": 0.02,
+          "weight": 660.425,
+          "mean_forecast": 0.014146880379956811,
+          "observed_freq": 0.004542529431805277
+        },
+        {
+          "bin_lo": 0.02,
+          "bin_hi": 0.05,
+          "weight": 501.875,
+          "mean_forecast": 0.03121514223855109,
+          "observed_freq": 0.00797011207970112
+        },
+        {
+          "bin_lo": 0.05,
+          "bin_hi": 0.1,
+          "weight": 163.975,
+          "mean_forecast": 0.06518945649266938,
+          "observed_freq": 0.06708339685927733
+        },
+        {
+          "bin_lo": 0.1,
+          "bin_hi": 0.2,
+          "weight": 105.44999999999999,
+          "mean_forecast": 0.14100634090694888,
+          "observed_freq": 0.03793266951161688
+        },
+        {
+          "bin_lo": 0.2,
+          "bin_hi": 0.3,
+          "weight": 40.15,
+          "mean_forecast": 0.24197214821998975,
+          "observed_freq": 0.04981320049813201
+        },
+        {
+          "bin_lo": 0.3,
+          "bin_hi": 0.5,
+          "weight": 34.075,
+          "mean_forecast": 0.3653179074666001,
+          "observed_freq": 0.0
+        },
+        {
+          "bin_lo": 0.5,
+          "bin_hi": 0.7,
+          "weight": 12.0,
+          "mean_forecast": 0.602771766064401,
+          "observed_freq": 0.08333333333333333
+        },
+        {
+          "bin_lo": 0.7,
+          "bin_hi": 1.0,
+          "weight": 4.0,
+          "mean_forecast": 0.8712308268886685,
+          "observed_freq": 0.25
+        }
+      ]
+    },
+    "lightgbm": {
+      "brier": 8.574924427589185e-05,
+      "brier_climatology": 8.570520033333833e-05,
+      "reliability": [
+        {
+          "bin_lo": 0.0,
+          "bin_hi": 0.01,
+          "weight": 524903.2,
+          "mean_forecast": 5.476196221583148e-05,
+          "observed_freq": 8.382497953908454e-05
+        },
+        {
+          "bin_lo": 0.01,
+          "bin_hi": 0.02,
+          "weight": 24.15,
+          "mean_forecast": 0.017536632213795703,
+          "observed_freq": 0.0
+        },
+        {
+          "bin_lo": 0.02,
+          "bin_hi": 0.05,
+          "weight": 83.3,
+          "mean_forecast": 0.037960044103641885,
+          "observed_freq": 0.012004801920768308
+        }
+      ]
+    }
+  },
+  "tables": [
+    "D:\\Connor's_Drive\\squallnet-live\\results\\tables\\g2_attempt1_full_label_60.csv",
+    "D:\\Connor's_Drive\\squallnet-live\\results\\tables\\g2_attempt1_fast_fall_subset_60.csv",
+    "D:\\Connor's_Drive\\squallnet-live\\results\\tables\\g2_attempt1_lead_time.csv"
+  ],
+  "figures": [
+    "D:\\Connor's_Drive\\squallnet-live\\results\\figures\\g2_attempt1_reliability.png"
+  ],
+  "dm_brier_model_vs_lightgbm": {
+    "mean_diff": 2.1156469368148232e-05,
+    "t": 2.281723062765112,
+    "p_value": 0.02625937197324699,
+    "n_days": 58
+  },
+  "G2_must_beat": [
+    "ssp",
+    "hrrr_vis",
+    "hrrr_vis_n10",
+    "hrrr_vis_n25"
+  ],
+  "G2_pass_skill": false,
+  "attempt": 1,
+  "model_dir": "models/v1_20261130T105204",
+  "model_sha256": "a41671a83e2f2f0ac118cf85439e6b248ebf4988e96fd63f8d2efa9b6bba373b",
+  "feature_files_sha256": {
+    "features_2023.parquet": "c39a781f8365ad2499d4a3350a0453344836ba0e1c37f1c6de8822de788f1676",
+    "features_2024.parquet": "f75ade28ca6c4dfb52868010ef37d343b9863d0c1076d269d11865441c2e2898"
+  },
+  "run_utc": "2026-11-30T10:54:19+00:00",
+  "note": "G2 passes only if G2_pass_skill is true AND the leakage test (pytest tests/test_features.py) passes; record both in notebook.md. G2_pass_skill needs the paired 95% CI of model CSI minus each of G2_must_beat above zero. LAMP and NWS-warning comparisons are reported separately (no hourly LAMP archive for past winters)."
+}

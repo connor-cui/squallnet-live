@@ -192,3 +192,26 @@ def test_lead_time_counts_onsets_without_rows_as_misses():
     on = pd.DataFrame({"station": ["A", "B"], "onset": pd.to_datetime(["2022-01-15 14:00", "2022-01-16 03:00"], utc=True)})
     lt = evaluate.lead_times(df, "score", 0.5, onsets=on)
     assert len(lt) == 2 and lt.notna().sum() == 1
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+def test_platt_fit_converges_for_rare_events():
+    """A logistic fit with an intercept reproduces the weighted event rate on
+    its own fitting data. With events near 1e-4, sklearn's default tolerance
+    (1e-4) stopped early and left the mean forecast about 2x too high (found
+    on the 2023-24 calibration winter, 2026-11-30)."""
+    rng = np.random.default_rng(3)
+    n = 300_000
+    x = rng.normal(0, 1, n)
+    w = np.where(rng.random(n) < 0.5, 1.0, 4.0)
+    raw, ys = {}, {}
+    for h in HORIZONS:
+        true_logit = -10 + 1.5 * x + np.log(h / 60)
+        ys[f"y_{h}"] = (rng.random(n) < 1 / (1 + np.exp(-true_logit))).astype(int)
+        raw[f"p_{h}"] = 1 / (1 + np.exp(-(-5 + 2.5 * x + np.log(h / 60))))   # overconfident, like a pos-weighted net
+    df = pd.DataFrame({**ys, "weight": w})
+    cal = evaluate.PlattCalibrator().fit(pd.DataFrame(raw), df)
+    for h in HORIZONS:
+        a, b = cal.coef[h]
+        p = 1 / (1 + np.exp(-(a * cal._z(raw[f"p_{h}"]) + b)))
+        assert np.average(p, weights=w) == pytest.approx(np.average(ys[f"y_{h}"], weights=w), rel=1e-3)
+        assert a == pytest.approx(1.5 / 2.5, abs=0.15)                       # recovers the true slope ratio

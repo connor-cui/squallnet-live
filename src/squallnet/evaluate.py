@@ -59,9 +59,23 @@ class PlattCalibrator:
     def fit(self, p: pd.DataFrame, df: pd.DataFrame):
         from sklearn.linear_model import LogisticRegression
         self.coef = {}
+        w = df["weight"].to_numpy(float)
         for h in HORIZONS:
-            lr = LogisticRegression(C=1e6, max_iter=1000)
-            lr.fit(self._z(p[f"p_{h}"])[:, None], df[f"y_{h}"].astype(int), sample_weight=df["weight"])
+            # AI-assisted (Claude), 2026-11-30, see ai_log.md: tol=1e-10. With
+            # events near 1e-4 the default tol=1e-4 is larger than the gradient
+            # left when the mean forecast is still ~2x the event rate, so the
+            # solver stopped early without a warning (calibration winter 2023-24).
+            z = self._z(p[f"p_{h}"])[:, None]
+            y = df[f"y_{h}"].astype(int).to_numpy()
+            lr = LogisticRegression(C=1e6, max_iter=10000, tol=1e-10)
+            lr.fit(z, y, sample_weight=w)
+            # At the optimum of a logistic fit with an intercept, the weighted
+            # mean forecast equals the weighted event rate. Refuse a fit that
+            # misses this (non-convergence).
+            mean_p, mean_y = np.average(lr.predict_proba(z)[:, 1], weights=w), np.average(y, weights=w)
+            if not np.isclose(mean_p, mean_y, rtol=1e-3, atol=0):
+                raise RuntimeError(f"Platt fit for {h} min did not converge: mean forecast {mean_p:.3e} "
+                                   f"vs event rate {mean_y:.3e}")
             self.coef[h] = (float(lr.coef_[0, 0]), float(lr.intercept_[0]))
         return self
 

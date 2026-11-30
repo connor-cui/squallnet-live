@@ -106,6 +106,11 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
     The Colab bundle was rebuilt (results go to `My Drive/squallnet_hrrr_out_v2/`).
   - Details are in `results/g1_report.md`.
 
+  **Stage 2 progress (2026-11-30):**
+  - Colab HRRR extraction done (27,456 files, 0 failures), imported and recorded in `data/provenance/colab_hrrr_v2/`. SSP check against MetPy and the 2022-03-28 known case: `results/tables/ssp_known_case_20220328.json`.
+  - Features built for 2020–2024 (about 1.2 M station-hours; 60-min onset hours 18 / 61 / 35 / 41 / 45). Model v1 trained (seed 0, `models/v1_20261130T105204`).
+  - **G2 attempt 1: failed on skill** (model 1 hit / 14 false alarms at 60 min; no paired interval above zero); leakage test passed. Platt calibration bug found and fixed afterwards (it does not change the CSI result). Evidence and options: `results/g2_attempt1_review.md`. Waiting for Connor's decision on attempt 2.
+
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
 
 - **Goal:** a model that beats the SSP and HRRR visibility on a winter it never trained or calibrated on.

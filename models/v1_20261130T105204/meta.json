@@ -1,0 +1,56 @@
+{
+  "squallnet_sha256": "a41671a83e2f2f0ac118cf85439e6b248ebf4988e96fd63f8d2efa9b6bba373b",
+  "config": {
+    "ingredients": [
+      "instability",
+      "rh_0_2km",
+      "wind_0_2km",
+      "tw2_c"
+    ],
+    "trigger": [
+      "vis_last",
+      "vis_min_60",
+      "dtemp_60",
+      "dpres_60",
+      "dpres_180",
+      "wind_last",
+      "gust_last",
+      "wshift_60",
+      "snow_60",
+      "dewdep_last",
+      "up_vis_min_60",
+      "up_n_snow_lowvis_60",
+      "up_dtemp_min_60",
+      "up_n"
+    ],
+    "use_ingredients": true,
+    "use_trigger": true,
+    "monotone": true,
+    "use_upstream": true,
+    "hidden": 8,
+    "trigger_hidden": 16,
+    "pos_weight": 20.0,
+    "lr": 0.003,
+    "weight_decay": 0.0001,
+    "epochs": 200,
+    "patience": 20,
+    "batch_size": 512,
+    "seed": 0
+  },
+  "train_winters": [
+    2020,
+    2021,
+    2022
+  ],
+  "calibration_winter": [
+    2023
+  ],
+  "n_train": 734962,
+  "n_calib": 250667,
+  "feature_files_sha256": {
+    "features_2020.parquet": "d9f68af21cef3fa0a344cb6faecd8afde1e15f3b164f1a3d4b7e00bcbb6e6c86",
+    "features_2021.parquet": "aa92a8543807b435ff13e714a63330c8c55022bebdd6cb4a1a7caf906bfb346a",
+    "features_2022.parquet": "bec962ff467932223943fcc6f1fd7d4464d2db77ea2b6adaec7c6afb5a89956a",
+    "features_2023.parquet": "c39a781f8365ad2499d4a3350a0453344836ba0e1c37f1c6de8822de788f1676"
+  }
+}
