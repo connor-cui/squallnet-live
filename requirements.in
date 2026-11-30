@@ -17,3 +17,4 @@ eccodes==2.50.1
 cfgrib==0.9.15.1
 pytest
 ipykernel
+metpy  # only for the SSP check against an independent implementation (sspcheck.py)

@@ -72,3 +72,9 @@ wcwidth==0.9.5
 xarray==2026.9.0
 # Linux only (GitHub Actions): eccodes pulls in this C-library wheel; pinned for reproducibility.
 eccodeslib==2.50.0.34; platform_system != "Windows"
+MetPy==1.7.1
+Pint==0.26.2
+pyproj==3.8.0
+flexcache==0.3
+flexparser==0.4
+pooch==1.9.0

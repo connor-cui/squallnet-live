@@ -477,6 +477,12 @@ def cmd_provenance(a):
         print(f"{d}: {n} files -> data/provenance/{d}_manifest.csv")
 
 
+def cmd_ssp_check(a):
+    """AI-assisted (Claude), 2026-11-30, see ai_log.md."""
+    from .sspcheck import run
+    print(json.dumps(run(), indent=1, default=str))
+
+
 def cmd_features(a):
     from . import pipeline
     _holdout_banner(a)
@@ -716,6 +722,8 @@ def main(argv=None):
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_hrrr_import)
     p = sub.add_parser("metar-download"); p.add_argument("--winters", type=int, nargs="+", required=True)
     p.add_argument("--stations", nargs="*"); p.set_defaults(f=cmd_metar)
+    sub.add_parser("ssp-check", help="SSP vs MetPy and the 2022-03-28 known case -> results/tables/"
+                   ).set_defaults(f=cmd_ssp_check)
     sub.add_parser("provenance", help="manifests (size, SHA-256, time) of every raw data file -> data/provenance/"
                    ).set_defaults(f=cmd_provenance)
     p = sub.add_parser("sqw-download", help="Snow Squall Warning polygons per winter (IEM)")
