@@ -109,7 +109,8 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
   **Stage 2 progress (2026-11-30):**
   - Colab HRRR extraction done (27,456 files, 0 failures), imported and recorded in `data/provenance/colab_hrrr_v2/`. SSP check against MetPy and the 2022-03-28 known case: `results/tables/ssp_known_case_20220328.json`.
   - Features built for 2020–2024 (about 1.2 M station-hours; 60-min onset hours 18 / 61 / 35 / 41 / 45). Model v1 trained (seed 0, `models/v1_20261130T105204`).
-  - **G2 attempt 1: failed on skill** (model 1 hit / 14 false alarms at 60 min; no paired interval above zero); leakage test passed. Platt calibration bug found and fixed afterwards (it does not change the CSI result). Evidence and options: `results/g2_attempt1_review.md`. Waiting for Connor's decision on attempt 2.
+  - **G2 attempt 1: failed on skill** (model 1 hit / 14 false alarms at 60 min; no paired interval above zero); leakage test passed. Platt calibration bug found and fixed afterwards (it does not change the CSI result). Evidence and options: `results/g2_attempt1_review.md`.
+  - Attempt 2 (Option A, chosen by Claude at Connor's request): selection protocol pre-registered, CV on 2020–23 chose C3 (no upstream inputs, seed 0). **G2 attempt 2: failed on skill** (1 hit / 30 false alarms; no interval above zero); leakage test passed; probabilities now calibrated. `results/g2_attempt2_review.md`. Both attempts used; 2024–25 is now a model-selection winter. Waiting for Connor's decision on how to continue.
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
 
