@@ -224,7 +224,9 @@ def build_features(winter: int, days: pd.DataFrame, catalog: pd.DataFrame, stati
     _guard([winter], allow_holdout)
     days = days[days["winter"] == winter]
     nbrs = features.neighbors_table(stations)
-    pts = features.group_points(hrrr_points)
+    # converted once (speed only; same features: tests/test_features.py, 2026-11-30)
+    pts = features.index_points(hrrr_points)
+    obs_by_station = features.prepare_obs(obs_by_station)
     frames = []      # one compact frame per day, not one dict per row (~1.7 KB each; Stage-1b audit)
     for d in days.itertuples(index=False):
         rows = []

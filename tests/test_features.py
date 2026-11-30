@@ -317,8 +317,9 @@ def test_reports_in_the_last_ten_minutes_are_never_used():
     r1 = features.build_row("AAA", issue, {"AAA": late}, {}, nb)
     r2 = features.build_row("AAA", issue, {"AAA": late}, {}, nb,
                             obs_feats=features.obs_features_at(issue, {"AAA": late}))
-    assert {k: v for k, v in r1.items() if k in features.STATION_TRIGGER} == \
-           {k: v for k, v in r2.items() if k in features.STATION_TRIGGER}
+    ok, key = same({k: v for k, v in r1.items() if k in features.STATION_TRIGGER},
+                   {k: v for k, v in r2.items() if k in features.STATION_TRIGGER})   # NaN-aware (2026-11-30)
+    assert ok, key
 
 
 def test_no_target_or_bookkeeping_column_is_a_model_input():
@@ -328,3 +329,121 @@ def test_no_target_or_bookkeeping_column_is_a_model_input():
     banned |= {f"y_{h}" for h in dataset.HORIZONS} | {f"yhc_{h}" for h in dataset.HORIZONS}
     cfg = ModelConfig()
     assert not banned & (set(features.ALL) | set(cfg.ingredients) | set(cfg.trigger_columns()))
+
+
+# --- AI-assisted (Claude), 2026-11-30, see ai_log.md -------------------------
+# The array-based station_obs_features and the per-cycle HRRR lookup are speed
+# changes only. These tests pin them to a frozen copy of the earlier pandas code.
+
+def _reference_old(o, t_last, col):
+    old = o.loc[t_last - pd.Timedelta(minutes=features.REF_MAX_AGE):
+                t_last - pd.Timedelta(minutes=features.REF_MIN_AGE), col].dropna()
+    return old.iloc[-1] if len(old) else np.nan
+
+
+def station_obs_features_old(obs_df, issue):
+    """The pandas implementation used until 2026-11-30, unchanged."""
+    f = dict.fromkeys(features.STATION_TRIGGER, np.nan)
+    cut = issue - pd.Timedelta(minutes=features.OBS_CUTOFF_MIN)
+    o = obs_df.loc[issue - pd.Timedelta(minutes=features.REF_MAX_AGE + features.WINDOW_MIN): cut]
+    win = o.loc[issue - pd.Timedelta(minutes=features.WINDOW_MIN): cut]
+    if len(win) == 0:
+        return f
+    t_last = win.index[-1]
+    last = win.iloc[-1]
+    f["vis_last"] = last.vis_mi
+    f["vis_min_60"] = win["vis_mi"].min()
+    f["wind_last"] = last.sknt
+    f["gust_last"] = last.gust_kt if pd.notna(last.gust_kt) else last.sknt
+    f["dewdep_last"] = last.tmpc - last.dwpc
+    f["snow_60"] = float(obs.has_snow(win["wx"]).any())
+    ref_t = _reference_old(o, t_last, "tmpc")
+    f["dtemp_60"] = last.tmpc - np.nanmax([ref_t, *win["tmpc"].to_numpy(float)]) if pd.notna(last.tmpc) else np.nan
+    calm = lambda d, s: np.nan if (pd.isna(s) or s < 3) else d
+    f["wshift_60"] = features._angle_diff(calm(last.drct, last.sknt),
+                                          calm(_reference_old(o, t_last, "drct"), _reference_old(o, t_last, "sknt")))
+    a_ref = _reference_old(o, t_last, "altim_hpa")
+    f["dpres_60"] = last.altim_hpa - a_ref if pd.notna(last.altim_hpa) else np.nan
+    a3 = o.loc[t_last - pd.Timedelta(minutes=200): t_last - pd.Timedelta(minutes=160), "altim_hpa"].dropna()
+    f["dpres_180"] = last.altim_hpa - a3.iloc[-1] if len(a3) and pd.notna(last.altim_hpa) else np.nan
+    return f
+
+
+def _messy_metars(seed):
+    """Irregular times (gaps, duplicates, specials), NaNs in every column, calm winds."""
+    rng = np.random.default_rng(seed)
+    n = 120
+    t = T("2022-01-15 00:00") + pd.to_timedelta(np.sort(rng.integers(0, 24 * 60, n)), unit="min")
+    df = pd.DataFrame({"tmpc": rng.normal(-3, 2, n), "dwpc": rng.normal(-6, 2, n),
+                       "sknt": rng.choice([0, 2, 5, 12, 25], n).astype(float), "drct": rng.uniform(0, 360, n),
+                       "gust_kt": rng.choice([np.nan, 30.0], n), "vis_mi": rng.choice([10, 3, 1, 0.25], n),
+                       "altim_hpa": 1010 + rng.normal(0, 2, n),
+                       "wx": rng.choice(["", "-SN", "BLSN", "+SHSN", None], n)}, index=t)
+    for c in ("tmpc", "dwpc", "sknt", "drct", "vis_mi", "altim_hpa"):
+        df.loc[rng.random(n) < 0.15, c] = np.nan
+    return df
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_array_obs_features_equal_the_old_pandas_code(seed):
+    df = _messy_metars(seed)
+    arr = features.ObsArrays.from_frame(df)
+    issues = [T("2022-01-15 00:00") + pd.Timedelta(minutes=int(m)) for m in range(0, 26 * 60, 7)]
+    issues += list(df.index[::5] + pd.Timedelta(minutes=features.OBS_CUTOFF_MIN))   # report exactly at the cut
+    for issue in issues:
+        old = station_obs_features_old(df, issue)
+        for new in (features.station_obs_features(df, issue), features.station_obs_features(arr, issue)):
+            ok, key = same(old, new)
+            assert ok, f"{key} differs at {issue}: {old[key]} vs {new[key]}"
+
+
+def hrrr_window_features_old(points, issue, horizon_min=180):
+    """The pandas implementation used until 2026-11-30, unchanged."""
+    f = dict.fromkeys(features.INGREDIENTS + [c for c in features.BASELINE if c != "persist_vis_min_60"]
+                      + features.EXTRA + ["wdir_0_2km"], np.nan)
+    if points is None or len(points) == 0:
+        return f
+    cyc = pd.Timestamp(hrrr.usable_cycle(issue.to_pydatetime()))
+    p = points[points["cycle"] == cyc]
+    p = p[(p["valid"] >= issue.floor("h")) & (p["valid"] <= issue + pd.Timedelta(minutes=horizon_min))]
+    if p.empty:
+        return f
+    row = p.loc[(p["valid"] - (issue + pd.Timedelta(minutes=60))).abs().idxmin()]
+    f["instability"] = -row["dthetae_0_2km"]
+    for c in ("rh_0_2km", "wind_0_2km", "tw2_c", "t850_c", "wdir_0_2km"):
+        f[c] = row[c]
+    h1 = p[p["valid"] <= issue + pd.Timedelta(minutes=60)]
+    f["ssp_max_3h"] = p["ssp"].max()
+    f["ssp_max_1h"] = h1["ssp"].max()
+    f["hrrr_vis_min_1h"] = h1["hrrr_vis_mi"].min()
+    f["hrrr_vis_min_3h"] = p["hrrr_vis_mi"].min()
+    f["hrrr_refc_max_3h"] = p["hrrr_refc_dbz"].max()
+    f["hrrr_csnow_max_3h"] = p["hrrr_csnow"].max()
+    for r_km in (10, 25):
+        if f"hrrr_vis_n{r_km}_mi" in p:
+            f[f"hrrr_vis_min_1h_n{r_km}"] = h1[f"hrrr_vis_n{r_km}_mi"].min()
+            f[f"hrrr_vis_min_3h_n{r_km}"] = p[f"hrrr_vis_n{r_km}_mi"].min()
+    if "hrrr_refc_n25_dbz" in p:
+        f["hrrr_refc_max_3h_n25"] = p["hrrr_refc_n25_dbz"].max()
+        f["hrrr_csnow_max_3h_n25"] = p["hrrr_csnow_n25"].max()
+    return f
+
+
+@pytest.mark.parametrize("nbhd", [False, True])
+def test_array_hrrr_window_equals_the_old_pandas_code(nbhd):
+    rng = np.random.default_rng(3)
+    pts = hrrr_points(STATIONS.station, seed=3)
+    pts = pd.concat([pts, pts.iloc[:5]], ignore_index=True)        # duplicate rows: ties keep the same order
+    for c in ("ssp", "hrrr_vis_mi", "rh_0_2km"):                    # missing values
+        pts.loc[rng.random(len(pts)) < 0.2, c] = np.nan
+    if nbhd:
+        for c in ("hrrr_vis_n10_mi", "hrrr_vis_n25_mi", "hrrr_refc_n25_dbz", "hrrr_csnow_n25"):
+            pts[c] = np.where(rng.random(len(pts)) < 0.1, np.nan, rng.uniform(0, 10, len(pts)))
+    idx = features.index_points(pts)
+    for s in STATIONS.station:
+        for issue in [T("2022-01-15 00:20") + pd.Timedelta(hours=h) for h in range(0, 26)]:
+            old = hrrr_window_features_old(pts[pts.station == s], issue)
+            for new in (features.hrrr_window_features(pts[pts.station == s], issue),
+                        features.hrrr_window_features(idx[s], issue)):
+                ok, key = same(old, new)
+                assert ok, f"{key} differs for {s} at {issue}: {old[key]} vs {new[key]}"

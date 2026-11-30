@@ -54,37 +54,72 @@ REF_MAX_AGE = 120
 WINDOW_MIN = 90
 
 
-def _reference(o: pd.DataFrame, t_last: pd.Timestamp, col: str):
-    old = o.loc[t_last - pd.Timedelta(minutes=REF_MAX_AGE): t_last - pd.Timedelta(minutes=REF_MIN_AGE), col].dropna()
-    return old.iloc[-1] if len(old) else np.nan
+_MIN_NS = 60_000_000_000
 
 
-def station_obs_features(obs: pd.DataFrame, issue: pd.Timestamp) -> dict:
-    """obs: one station's standard METAR frame. Only rows observed at or before
-    issue - OBS_CUTOFF_MIN are used."""
+class ObsArrays:
+    """One station's METARs as sorted NumPy arrays (times in UTC ns).
+    AI-assisted (Claude), 2026-11-30, see ai_log.md: the same features as the
+    earlier pandas slicing, about 100x faster; equality with the earlier code is
+    tested in tests/test_features.py and was checked on real days."""
+    __slots__ = ("t", "vis", "sknt", "gust", "tmpc", "dwpc", "drct", "altim", "snow")
+
+    @classmethod
+    def from_frame(cls, obs: pd.DataFrame) -> "ObsArrays":
+        if not obs.index.is_monotonic_increasing:
+            raise ValueError("METAR frame must be sorted by time")
+        a = cls()
+        a.t = pd.DatetimeIndex(obs.index).as_unit("ns").asi8      # Timestamp.value is always ns
+        a.vis, a.sknt, a.gust = (obs[c].to_numpy(float) for c in ("vis_mi", "sknt", "gust_kt"))
+        a.tmpc, a.dwpc, a.drct = (obs[c].to_numpy(float) for c in ("tmpc", "dwpc", "drct"))
+        a.altim = obs["altim_hpa"].to_numpy(float)
+        a.snow = has_snow(obs["wx"]).to_numpy(bool)
+        return a
+
+
+def prepare_obs(obs_by_station: dict) -> dict:
+    """Convert every station's METAR frame once (used when building training data)."""
+    return {s: o if isinstance(o, ObsArrays) else ObsArrays.from_frame(o) for s, o in obs_by_station.items()}
+
+
+def _last_valid(v: np.ndarray):
+    v = v[~np.isnan(v)]
+    return v[-1] if len(v) else np.nan
+
+
+def station_obs_features(obs, issue: pd.Timestamp) -> dict:
+    """obs: one station's standard METAR frame (or its ObsArrays). Only rows
+    observed at or before issue - OBS_CUTOFF_MIN are used. Windows are
+    inclusive at both ends, as pandas label slicing was."""
+    a = obs if isinstance(obs, ObsArrays) else ObsArrays.from_frame(obs)
     f = dict.fromkeys(STATION_TRIGGER, np.nan)
-    cut = issue - pd.Timedelta(minutes=OBS_CUTOFF_MIN)
-    o = obs.loc[issue - pd.Timedelta(minutes=REF_MAX_AGE + WINDOW_MIN): cut]
-    win = o.loc[issue - pd.Timedelta(minutes=WINDOW_MIN): cut]
-    if len(win) == 0:
+    iv = pd.Timestamp(issue).value
+    o_lo_t = iv - (REF_MAX_AGE + WINDOW_MIN) * _MIN_NS
+    w_lo = np.searchsorted(a.t, iv - WINDOW_MIN * _MIN_NS, "left")
+    hi = np.searchsorted(a.t, iv - OBS_CUTOFF_MIN * _MIN_NS, "right")
+    if hi <= w_lo:
         return f
-    t_last = win.index[-1]
-    last = win.iloc[-1]
-    f["vis_last"] = last.vis_mi
-    f["vis_min_60"] = win["vis_mi"].min()
-    f["wind_last"] = last.sknt
-    f["gust_last"] = last.gust_kt if pd.notna(last.gust_kt) else last.sknt
-    f["dewdep_last"] = last.tmpc - last.dwpc
-    f["snow_60"] = float(has_snow(win["wx"]).any())
-    ref_t = _reference(o, t_last, "tmpc")
-    f["dtemp_60"] = last.tmpc - np.nanmax([ref_t, *win["tmpc"].to_numpy(float)]) if pd.notna(last.tmpc) else np.nan
-    calm = lambda d, s: np.nan if (pd.isna(s) or s < 3) else d   # calm/light: direction meaningless
-    f["wshift_60"] = _angle_diff(calm(last.drct, last.sknt),
-                                 calm(_reference(o, t_last, "drct"), _reference(o, t_last, "sknt")))
-    a_ref = _reference(o, t_last, "altim_hpa")
-    f["dpres_60"] = last.altim_hpa - a_ref if pd.notna(last.altim_hpa) else np.nan
-    a3 = o.loc[t_last - pd.Timedelta(minutes=200): t_last - pd.Timedelta(minutes=160), "altim_hpa"].dropna()
-    f["dpres_180"] = last.altim_hpa - a3.iloc[-1] if len(a3) and pd.notna(last.altim_hpa) else np.nan
+    j = hi - 1
+    t_last = a.t[j]
+    vis = a.vis[w_lo:hi]
+    f["vis_last"] = a.vis[j]
+    f["vis_min_60"] = np.nanmin(vis) if (~np.isnan(vis)).any() else np.nan
+    f["wind_last"] = a.sknt[j]
+    f["gust_last"] = a.gust[j] if not np.isnan(a.gust[j]) else a.sknt[j]
+    f["dewdep_last"] = a.tmpc[j] - a.dwpc[j]
+    f["snow_60"] = float(a.snow[w_lo:hi].any())
+    r_lo = np.searchsorted(a.t, max(o_lo_t, t_last - REF_MAX_AGE * _MIN_NS), "left")
+    r_hi = np.searchsorted(a.t, t_last - REF_MIN_AGE * _MIN_NS, "right")
+    ref = lambda col: _last_valid(col[r_lo:r_hi])                 # newest report 45-120 min older
+    if not np.isnan(a.tmpc[j]):
+        f["dtemp_60"] = a.tmpc[j] - np.nanmax(np.concatenate([[ref(a.tmpc)], a.tmpc[w_lo:hi]]))
+    calm = lambda d, s: np.nan if (np.isnan(s) or s < 3) else d   # calm/light: direction meaningless
+    f["wshift_60"] = _angle_diff(calm(a.drct[j], a.sknt[j]), calm(ref(a.drct), ref(a.sknt)))
+    if not np.isnan(a.altim[j]):
+        f["dpres_60"] = a.altim[j] - ref(a.altim)
+        lo3 = np.searchsorted(a.t, max(o_lo_t, t_last - 200 * _MIN_NS), "left")
+        hi3 = np.searchsorted(a.t, t_last - 160 * _MIN_NS, "right")
+        f["dpres_180"] = a.altim[j] - _last_valid(a.altim[lo3:hi3])
     return f
 
 @dataclass
@@ -152,37 +187,78 @@ def hrrr_window_features(points: pd.DataFrame, issue: pd.Timestamp, horizon_min:
     if points is None or len(points) == 0:
         return f
     cyc = pd.Timestamp(hrrr.usable_cycle(issue.to_pydatetime()))
-    p = points[points["cycle"] == cyc]
-    p = p[(p["valid"] >= issue.floor("h")) & (p["valid"] <= issue + pd.Timedelta(minutes=horizon_min))]
-    if p.empty:
+    # points: this station's rows (a frame), or the same rows already split by
+    # cycle into arrays (index_points). Same calculation either way; arrays
+    # because small pandas operations made this ~30 ms per row (2026-11-30).
+    if isinstance(points, dict):
+        a = points.get(cyc)
+    else:
+        g = points[points["cycle"] == cyc]
+        a = _cycle_arrays(g) if len(g) else None
+    if a is None:
         return f
-    row = p.loc[(p["valid"] - (issue + pd.Timedelta(minutes=60))).abs().idxmin()]
-    f["instability"] = -row["dthetae_0_2km"]   # larger = more unstable
-    f["rh_0_2km"] = row["rh_0_2km"]
-    f["wind_0_2km"] = row["wind_0_2km"]
-    f["tw2_c"] = row["tw2_c"]
-    f["t850_c"] = row["t850_c"]
-    f["wdir_0_2km"] = row["wdir_0_2km"]
-    h1 = p[p["valid"] <= issue + pd.Timedelta(minutes=60)]
-    f["ssp_max_3h"] = p["ssp"].max()
-    f["ssp_max_1h"] = h1["ssp"].max()
-    f["hrrr_vis_min_1h"] = h1["hrrr_vis_mi"].min()
-    f["hrrr_vis_min_3h"] = p["hrrr_vis_mi"].min()
-    f["hrrr_refc_max_3h"] = p["hrrr_refc_dbz"].max()
-    f["hrrr_csnow_max_3h"] = p["hrrr_csnow"].max()
+    t60 = (issue + pd.Timedelta(minutes=60)).value
+    t = a["valid"]
+    idx = np.flatnonzero((t >= issue.floor("h").value) & (t <= (issue + pd.Timedelta(minutes=horizon_min)).value))
+    if not len(idx):
+        return f
+    k = idx[np.argmin(np.abs(t[idx] - t60))]        # first of ties, as idxmin was
+    f["instability"] = -a["dthetae_0_2km"][k]       # larger = more unstable
+    for c in ("rh_0_2km", "wind_0_2km", "tw2_c", "t850_c", "wdir_0_2km"):
+        f[c] = a[c][k]
+    h1 = idx[t[idx] <= t60]
+    f["ssp_max_3h"] = _nanmax(a["ssp"][idx])
+    f["ssp_max_1h"] = _nanmax(a["ssp"][h1])
+    f["hrrr_vis_min_1h"] = _nanmin(a["hrrr_vis_mi"][h1])
+    f["hrrr_vis_min_3h"] = _nanmin(a["hrrr_vis_mi"][idx])
+    f["hrrr_refc_max_3h"] = _nanmax(a["hrrr_refc_dbz"][idx])
+    f["hrrr_csnow_max_3h"] = _nanmax(a["hrrr_csnow"][idx])
     for r_km in (10, 25):
-        if f"hrrr_vis_n{r_km}_mi" in p:
-            f[f"hrrr_vis_min_1h_n{r_km}"] = h1[f"hrrr_vis_n{r_km}_mi"].min()
-            f[f"hrrr_vis_min_3h_n{r_km}"] = p[f"hrrr_vis_n{r_km}_mi"].min()
-    if "hrrr_refc_n25_dbz" in p:
-        f["hrrr_refc_max_3h_n25"] = p["hrrr_refc_n25_dbz"].max()
-        f["hrrr_csnow_max_3h_n25"] = p["hrrr_csnow_n25"].max()
+        if f"hrrr_vis_n{r_km}_mi" in a:
+            f[f"hrrr_vis_min_1h_n{r_km}"] = _nanmin(a[f"hrrr_vis_n{r_km}_mi"][h1])
+            f[f"hrrr_vis_min_3h_n{r_km}"] = _nanmin(a[f"hrrr_vis_n{r_km}_mi"][idx])
+    if "hrrr_refc_n25_dbz" in a:
+        f["hrrr_refc_max_3h_n25"] = _nanmax(a["hrrr_refc_n25_dbz"][idx])
+        f["hrrr_csnow_max_3h_n25"] = _nanmax(a["hrrr_csnow_n25"][idx])
     return f
+
+
+def _nanmax(v):   # pandas .max(): NaN skipped; empty or all-NaN gives NaN
+    return np.nanmax(v) if len(v) and (~np.isnan(v)).any() else np.nan
+
+
+def _nanmin(v):
+    return np.nanmin(v) if len(v) and (~np.isnan(v)).any() else np.nan
+
+
+_WINDOW_COLS = ("dthetae_0_2km", "rh_0_2km", "wind_0_2km", "tw2_c", "t850_c", "wdir_0_2km", "ssp",
+                "hrrr_vis_mi", "hrrr_refc_dbz", "hrrr_csnow", "hrrr_vis_n10_mi", "hrrr_vis_n25_mi",
+                "hrrr_refc_n25_dbz", "hrrr_csnow_n25")
+
+
+def _cycle_arrays(g: pd.DataFrame) -> dict:
+    """One station-cycle's HRRR rows as arrays, in their original row order."""
+    a = {"valid": pd.DatetimeIndex(pd.to_datetime(g["valid"], utc=True)).as_unit("ns").asi8}
+    for c in _WINDOW_COLS:
+        if c in g:
+            a[c] = g[c].to_numpy(dtype=float, na_value=np.nan)
+    return a
 
 
 def group_points(hrrr_points: pd.DataFrame) -> dict:
     """Split HRRR points by station once (avoids a full-table filter per row)."""
     return {s: g for s, g in hrrr_points.groupby("station")}
+
+
+def index_points(hrrr_points: pd.DataFrame) -> dict:
+    """Station -> cycle -> that cycle's rows as arrays (original row order, so
+    ties in the nearest-valid-hour choice resolve exactly as with a filter).
+    AI-assisted (Claude), 2026-11-30, see ai_log.md."""
+    whole = _cycle_arrays(hrrr_points)            # each column converted once, then cut
+    out: dict = {}
+    for (s, c), pos in hrrr_points.groupby(["station", "cycle"], sort=False).indices.items():
+        out.setdefault(s, {})[c] = {k: v[pos] for k, v in whole.items()}
+    return out
 
 
 def obs_features_at(issue: pd.Timestamp, obs_by_station: dict) -> dict:
