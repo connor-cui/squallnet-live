@@ -215,3 +215,44 @@ def test_platt_fit_converges_for_rare_events():
         p = 1 / (1 + np.exp(-(a * cal._z(raw[f"p_{h}"]) + b)))
         assert np.average(p, weights=w) == pytest.approx(np.average(ys[f"y_{h}"], weights=w), rel=1e-3)
         assert a == pytest.approx(1.5 / 2.5, abs=0.15)                       # recovers the true slope ratio
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+def test_ensemble_is_the_mean_of_its_members_and_round_trips(tmp_path):
+    from squallnet import pipeline  # noqa: F401  (import check: pipeline uses the ensemble)
+    tr, va = synth_world(3000, seed=6), synth_world(1500, seed=7)
+    cfg = model.ModelConfig(epochs=4, patience=3)
+    ens = model.fit_ensemble(tr, va, cfg, seeds=(0, 1, 2), log=lambda *_: None)
+    assert [m.cfg.seed for m in ens.members] == [0, 1, 2]
+    p = ens.predict(va)
+    mean = sum(m.predict(va) for m in ens.members) / 3
+    assert np.allclose(p, mean)
+    assert (np.diff(p.to_numpy(), axis=1) >= -1e-12).all()          # still increasing with horizon
+    # seed 0 member is exactly the single-seed fit (the CV reuses it for C1/C3)
+    assert np.allclose(ens.members[0].predict(va), model.fit(tr, va, cfg, log=lambda *_: None).predict(va))
+    h = ens.save(tmp_path / "e.pt")
+    back = model.FittedModel.load(tmp_path / "e.pt")
+    assert isinstance(back, model.EnsembleModel) and len(back.members) == 3
+    assert np.allclose(back.predict(va), p)
+    assert back.save(tmp_path / "e2.pt") == h
+    c = back.ingredient_curve("rh_0_2km", tr)
+    assert np.isfinite(c["factor"]).all() and (np.diff(c["factor"]) >= -1e-9).all()   # RH factor stays monotone
+
+
+def test_cv_select_follows_the_protocol():
+    from squallnet import config, pipeline
+    frames = {w: synth_world(2500, seed=10 + i) for i, w in enumerate(config.SPLITS["train"] + config.SPLITS["calibrate"])}
+    cands = {"C1": {"use_upstream": True, "seeds": (0,)}, "C2": {"use_upstream": True, "seeds": (0, 1)},
+             "C3": {"use_upstream": False, "seeds": (0,)}}
+    r = pipeline.cv_select(frames=frames, candidates=cands, cfg_kw={"epochs": 3, "patience": 2},
+                           log=lambda *_: None)
+    assert [f["fold"] for f in r["folds"]] == config.SPLITS["train"]
+    assert 2024 not in frames and 2025 not in frames
+    s = r["summary"]
+    for k in cands:
+        h, fa, mi = s[k]["hits"], s[k]["false_alarms"], s[k]["misses"]
+        assert s[k]["pooled_csi"] == pytest.approx(h / (h + fa + mi))
+        assert h + mi == pytest.approx(sum(f["onsets"] for f in r["folds"]))   # every onset counted once
+    best = max(cands, key=lambda k: (s[k]["pooled_csi"], s[k]["mean_ap"]))
+    assert s[r["chosen"]]["pooled_csi"] == s[best]["pooled_csi"]
+    assert "SSP (context)" in s and "SSP (context)" not in r["ranking"]

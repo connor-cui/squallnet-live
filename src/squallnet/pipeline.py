@@ -249,17 +249,19 @@ def features_path(winter: int) -> Path:
 
 
 # ---------- training ---------------------------------------------------------
-def train_all(cfg=None, seed: int = 0, log=print) -> dict:
+def train_all(cfg=None, seed: int = 0, log=print, seeds=None) -> dict:
     """Train SquallNet + LightGBM on train winters; early stopping and
-    Platt calibration on the calibration winter. Never touches 2024 or 2025."""
+    Platt calibration on the calibration winter. Never touches 2024 or 2025.
+    `seeds` (AI-assisted (Claude), 2026-11-30, see ai_log.md): train one net
+    per seed and average them (EnsembleModel); LightGBM keeps `seed`."""
     from .evaluate import PlattCalibrator
     from .gbm import GBM
-    from .model import ModelConfig, fit
+    from .model import ModelConfig, fit, fit_ensemble
     cfg = cfg or ModelConfig(seed=seed)
     paths = [features_path(w) for w in config.SPLITS["train"] + config.SPLITS["calibrate"]]
     tr = pd.concat([pd.read_parquet(p) for p in paths[:-1]], ignore_index=True)
     ca = pd.read_parquet(paths[-1])
-    m = fit(tr, ca, cfg, log=log)
+    m = fit_ensemble(tr, ca, cfg, seeds, log=log) if seeds else fit(tr, ca, cfg, log=log)
     g = GBM(seed=seed).fit(tr, ca)
     cal_m = PlattCalibrator().fit(m.predict(ca), ca)
     cal_g = PlattCalibrator().fit(g.predict(ca), ca)
@@ -270,12 +272,94 @@ def train_all(cfg=None, seed: int = 0, log=print) -> dict:
         pickle.dump({"model": cal_m, "gbm": cal_g}, f)
     with open(out / "gbm.pkl", "wb") as f:
         pickle.dump(g, f)
-    meta = {"squallnet_sha256": sha, "config": cfg.__dict__, "train_winters": config.SPLITS["train"],
+    meta = {"squallnet_sha256": sha, "config": cfg.__dict__, "ensemble_seeds": list(seeds) if seeds else None,
+            "train_winters": config.SPLITS["train"],
             "calibration_winter": config.SPLITS["calibrate"], "n_train": len(tr), "n_calib": len(ca),
             "feature_files_sha256": {p.name: _sha(p) for p in paths}}
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
     log(f"saved {out} (SquallNet sha256 {sha[:16]}...)")
     return {"dir": str(out), **meta}
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+# Candidates pre-registered in results/g2_attempt2_protocol.md (committed first).
+CV_CANDIDATES = {
+    "C1": {"use_upstream": True, "seeds": (0,)},
+    "C2": {"use_upstream": True, "seeds": (0, 1, 2, 3, 4)},
+    "C3": {"use_upstream": False, "seeds": (0,)},
+    "C4": {"use_upstream": False, "seeds": (0, 1, 2, 3, 4)},
+}
+
+
+def cv_select(frames: dict | None = None, candidates: dict | None = None, cfg_kw: dict | None = None,
+              horizon: int = 60, log=print) -> dict:
+    """Leave-one-training-winter-out selection for G2 attempt 2
+    (results/g2_attempt2_protocol.md). For each held-out training winter V:
+    train on the other training winters; early stopping, Platt calibration and
+    the max-CSI threshold on the calibration winter; score V at that
+    threshold. Members of the 5-seed ensembles are reused for the 1-seed
+    candidates (seed 0 is the same fit). Reads only train + calibrate winters.
+    `frames` (winter -> features) and `cfg_kw` exist for tests."""
+    from dataclasses import replace
+    from sklearn.metrics import average_precision_score
+    from .evaluate import PlattCalibrator, add_baseline_scores, best_csi_threshold, contingency, methods
+    from .model import EnsembleModel, ModelConfig, fit
+    candidates = candidates or CV_CANDIDATES
+    train_w, cal_w = config.SPLITS["train"], config.SPLITS["calibrate"][0]
+    _guard(train_w + [cal_w])
+    if frames is None:
+        frames = {w: pd.read_parquet(features_path(w)) for w in train_w + [cal_w]}
+    y = f"y_{horizon}"
+    meths = methods(horizon=horizon)
+    need = [c for k, c in meths.items() if k not in ("model", "lightgbm")]
+    ca = add_baseline_scores(frames[cal_w]).dropna(subset=need)
+    folds = []
+    for v in train_w:
+        tr = pd.concat([frames[w] for w in train_w if w != v], ignore_index=True)
+        ev = add_baseline_scores(frames[v]).dropna(subset=need)
+        nets = {}                                          # (use_upstream, seed) -> fitted net
+        for name, c in candidates.items():
+            for s in c["seeds"]:
+                key = (c["use_upstream"], s)
+                if key not in nets:
+                    cfg = replace(ModelConfig(seed=s, use_upstream=c["use_upstream"]), **(cfg_kw or {}))
+                    nets[key] = fit(tr, ca, cfg, log=lambda m, v=v, k=key: log(f"fold {v} {k}: {m}"))
+        rows = {"fold": v, "onsets": float(ev.loc[ev[y] == 1, "weight"].sum())}
+        for name, c in candidates.items():
+            members = [nets[(c["use_upstream"], s)] for s in c["seeds"]]
+            m = members[0] if len(members) == 1 else EnsembleModel(members)
+            cal = PlattCalibrator().fit(m.predict(ca), ca)
+            pc = cal.transform(m.predict(ca))[f"p_{horizon}"].to_numpy()
+            pv = cal.transform(m.predict(ev))[f"p_{horizon}"].to_numpy()
+            thr = best_csi_threshold(pc, ca[y], ca["weight"])
+            ct = contingency(pv, ev[y], ev["weight"], thr)
+            ap = average_precision_score(ev[y].astype(int), pv, sample_weight=ev["weight"])
+            rows[name] = {"threshold": thr, "hits": ct["hits"], "false_alarms": ct["false_alarms"],
+                          "misses": ct["misses"], "csi": ct["csi"], "ap": float(ap)}
+        sc = meths["ssp"]
+        thr = best_csi_threshold(ca[sc], ca[y], ca["weight"])
+        ct = contingency(ev[sc], ev[y], ev["weight"], thr)
+        rows["SSP (context)"] = {"threshold": thr, "hits": ct["hits"], "false_alarms": ct["false_alarms"],
+                                 "misses": ct["misses"], "csi": ct["csi"],
+                                 "ap": float(average_precision_score(ev[y].astype(int), ev[sc], sample_weight=ev["weight"]))}
+        log(f"fold {v}: " + ", ".join(f"{k} {r['hits']:.0f}H/{r['false_alarms']:.0f}FA"
+                                     for k, r in rows.items() if isinstance(r, dict)))
+        folds.append(rows)
+    summary = {}
+    for name in list(candidates) + ["SSP (context)"]:
+        h = sum(f[name]["hits"] for f in folds); fa = sum(f[name]["false_alarms"] for f in folds)
+        mi = sum(f[name]["misses"] for f in folds)
+        summary[name] = {"hits": h, "false_alarms": fa, "misses": mi,
+                         "pooled_csi": h / (h + fa + mi) if h + fa + mi else float("nan"),
+                         "mean_ap": float(np.mean([f[name]["ap"] for f in folds]))}
+    # Protocol: highest pooled CSI; exact tie -> higher mean AP; then simpler
+    # (fewer seeds, then fewer inputs).
+    order = sorted(candidates, key=lambda k: (-summary[k]["pooled_csi"], -summary[k]["mean_ap"],
+                                              len(candidates[k]["seeds"]), candidates[k]["use_upstream"]))
+    return {"folds": folds, "summary": summary, "chosen": order[0], "ranking": order,
+            "candidates": {k: {"use_upstream": c["use_upstream"], "seeds": list(c["seeds"])}
+                           for k, c in candidates.items()},
+            "horizon_min": horizon, "calibration_winter": cal_w, "train_winters": train_w}
 
 
 def load_bundle(model_dir: Path):

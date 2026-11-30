@@ -515,8 +515,24 @@ def cmd_features(a):
 
 
 def cmd_train(a):
+    from .model import ModelConfig
     from .pipeline import train_all
-    print(json.dumps(train_all(seed=a.seed), indent=2, default=str))
+    # --seeds / --no-upstream: AI-assisted (Claude), 2026-11-30, see ai_log.md
+    seeds = [int(x) for x in a.seeds.split(",")] if a.seeds else None
+    cfg = ModelConfig(seed=a.seed, use_upstream=not a.no_upstream)
+    print(json.dumps(train_all(cfg=cfg, seed=a.seed, seeds=seeds), indent=2, default=str))
+
+
+def cmd_cv_select(a):
+    # AI-assisted (Claude), 2026-11-30, see ai_log.md
+    from .pipeline import cv_select
+    out = config.RESULTS / "tables" / "g2_attempt2_cv.json"
+    if out.exists():
+        raise SystemExit(f"{out} exists: the pre-registered selection was already run once.")
+    r = cv_select()
+    out.write_text(json.dumps(r, indent=2, default=str))
+    print(json.dumps({k: r[k] for k in ("summary", "chosen", "ranking")}, indent=2, default=str))
+    print(f"wrote {out}")
 
 
 def cmd_g2(a):
@@ -731,7 +747,11 @@ def main(argv=None):
     p.set_defaults(f=cmd_sqw)
     p = sub.add_parser("build-features"); p.add_argument("--winter", type=int)
     p.add_argument("--holdout", **hold); p.set_defaults(f=cmd_features)
-    p = sub.add_parser("train"); p.add_argument("--seed", type=int, default=0); p.set_defaults(f=cmd_train)
+    p = sub.add_parser("train"); p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--seeds", default="", help="comma-separated: train one net per seed and average them")
+    p.add_argument("--no-upstream", action="store_true", help="leave out the upstream-station inputs")
+    p.set_defaults(f=cmd_train)
+    p = sub.add_parser("cv-select"); p.set_defaults(f=cmd_cv_select)
     p = sub.add_parser("g2-report"); p.add_argument("--model-dir", required=True)
     p.add_argument("--attempt", type=int, required=True, choices=[1, 2]); p.set_defaults(f=cmd_g2)
     # ---- Stage 3 ----

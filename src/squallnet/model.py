@@ -195,13 +195,59 @@ class FittedModel:
         return hashlib.sha256(b).hexdigest()
 
     @classmethod
-    def load(cls, path) -> "FittedModel":
-        d = torch.load(path, weights_only=False)
+    def _from_dict(cls, d) -> "FittedModel":
         cfg = ModelConfig(**d["cfg"])
         std_i, std_t = Standardizer.from_state(d["std_i"]), Standardizer.from_state(d["std_t"])
         net = SquallNet(cfg, 2 * len(std_t.cols))
         net.load_state_dict(d["state"])
         return cls(cfg, net, std_i, std_t)
+
+    @classmethod
+    def load(cls, path):
+        """Load a single model, or an EnsembleModel if the file holds several."""
+        d = torch.load(path, weights_only=False)
+        if "members" in d:
+            return EnsembleModel([cls._from_dict(x) for x in d["members"]])
+        return cls._from_dict(d)
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+class EnsembleModel:
+    """Several SquallNets with the same inputs, trained from different random
+    seeds; the forecast is the mean of their probabilities. Averaging keeps the
+    probabilities increasing with horizon and steadies the top-ranked
+    forecasts, which a single seed can place by chance (G2 attempt 1)."""
+
+    def __init__(self, members: list):
+        self.members = list(members)
+        self.cfg = self.members[0].cfg
+
+    def predict(self, df: pd.DataFrame) -> pd.DataFrame:
+        return sum(m.predict(df) for m in self.members) / len(self.members)
+
+    def ingredient_curve(self, name: str, df: pd.DataFrame, n: int = 101) -> pd.DataFrame:
+        """Mean of the members' learned factors, renormalised like one member's."""
+        curves = [m.ingredient_curve(name, df, n) for m in self.members]
+        logf = np.mean([np.log(c["factor"].to_numpy()) for c in curves], axis=0)
+        return pd.DataFrame({name: curves[0][name], "factor": np.exp(logf - logf.mean())})
+
+    def to_bytes(self) -> bytes:
+        buf = io.BytesIO()
+        torch.save({"members": [torch.load(io.BytesIO(m.to_bytes()), weights_only=False)
+                                for m in self.members]}, buf)
+        return buf.getvalue()
+
+    def save(self, path) -> str:
+        b = self.to_bytes()
+        with open(path, "wb") as f:
+            f.write(b)
+        return hashlib.sha256(b).hexdigest()
+
+
+def fit_ensemble(train: pd.DataFrame, valid: pd.DataFrame, cfg: ModelConfig, seeds, log=print) -> EnsembleModel:
+    """One fit() per seed, same data and settings otherwise."""
+    from dataclasses import replace
+    return EnsembleModel([fit(train, valid, replace(cfg, seed=s), log=log) for s in seeds])
 
 
 def fit(train: pd.DataFrame, valid: pd.DataFrame, cfg: ModelConfig = ModelConfig(), log=print) -> FittedModel:
