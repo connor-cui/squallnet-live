@@ -535,6 +535,15 @@ def cmd_cv_select(a):
     print(f"wrote {out}")
 
 
+def cmd_freeze_basis(a):
+    # AI-assisted (Claude), 2026-11-30, see ai_log.md (results/stage2_revision_protocol.md)
+    from .pipeline import freeze_basis
+    r = freeze_basis(Path(a.model_dir))
+    print(json.dumps({k: r[k] for k in ("model_dir", "model_sha256", "calibration_winters",
+                                        "thresholds_from_calibration", "thresholds_bias3_from_calibration",
+                                        "development_average_precision_60")}, indent=2, default=str))
+
+
 def cmd_g2(a):
     from .pipeline import g2_report
     r = g2_report(a.model_dir, a.attempt)
@@ -570,7 +579,10 @@ def cmd_freeze(a):
     g2 = json.loads(Path(a.g2_report).read_text())
     if g2.get("model_sha256") != sha256(md / "squallnet.pt"):
         raise SystemExit("this model is not the one in the G2 report; freeze only the model that passed G2")
-    if not g2.get("G2_pass_skill"):
+    if g2.get("basis") == "stage2_revision":
+        print("NOTE: G2 failed on both attempts; freezing under results/stage2_revision_protocol.md "
+              "(freeze basis). Record this in notebook.md.")
+    elif not g2.get("G2_pass_skill"):
         print("WARNING: the G2 report does not show a skill pass; check the gate decision in notebook.md")
     cat = config.PROCESSED / "catalog_final.parquet"
     extra = {"g2_report": Path(a.g2_report).name, "g2_report_sha256": sha256(Path(a.g2_report)),
@@ -754,6 +766,8 @@ def main(argv=None):
     p = sub.add_parser("cv-select"); p.set_defaults(f=cmd_cv_select)
     p = sub.add_parser("g2-report"); p.add_argument("--model-dir", required=True)
     p.add_argument("--attempt", type=int, required=True, choices=[1, 2]); p.set_defaults(f=cmd_g2)
+    p = sub.add_parser("freeze-basis", help="post-G2: refit calibration + thresholds on 2023-24 + 2024-25 (run once)")
+    p.add_argument("--model-dir", required=True); p.set_defaults(f=cmd_freeze_basis)
     # ---- Stage 3 ----
     p = sub.add_parser("live-run"); p.add_argument("--model-dir", default=str(config.FROZEN))
     p.add_argument("--log-dir", default=str(config.LIVE_LOG)); p.set_defaults(f=cmd_live_run)
@@ -761,7 +775,7 @@ def main(argv=None):
     p.add_argument("--log-dir", nargs="+", required=True, help="one or more log folders (Actions, laptop)")
     p.add_argument("--model-sha", help="count only rows from this (frozen) model"); p.set_defaults(f=cmd_uptime)
     p = sub.add_parser("freeze"); p.add_argument("--model-dir", required=True)
-    p.add_argument("--g2-report", required=True, help="results/tables/g2_attemptN.json of the model that passed")
+    p.add_argument("--g2-report", required=True, help="g2_attemptN.json of the model that passed, or results/tables/freeze_basis.json")
     p.set_defaults(f=cmd_freeze)
     # ---- Stage 4 ----
     p = sub.add_parser("live-score"); p.add_argument("--start", required=True); p.add_argument("--end", required=True)

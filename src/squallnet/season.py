@@ -72,6 +72,35 @@ def score_methods(df: pd.DataFrame, thresholds: dict, methods: dict, horizon: in
     return out
 
 
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+def revision_endpoints(df: pd.DataFrame, basis: dict, model_fmt: str, gbm_fmt: str,
+                       n_boot: int = 1000, seed: int = 0) -> dict:
+    """Endpoints pre-registered in results/stage2_revision_protocol.md
+    section 4: primary = paired average precision at 60 min against the SSP
+    and the three HRRR VIS baselines; key secondary = the same at 180 min;
+    plus CSI at operating point (b), frequency bias 3. Same rows for every
+    method at a horizon. Empty dict for a report that is not a freeze basis."""
+    if basis.get("basis") != "stage2_revision":
+        return {}
+    out = {"protocol": basis["protocol"], "must_beat": list(evaluate.G2_MUST_BEAT)}
+    for h, name in ((60, "primary_ap_60"), (180, "key_secondary_ap_180")):
+        meths = evaluate.methods(model_fmt, gbm_fmt, h)
+        meths = {k: c for k, c in meths.items() if c in df and df[c].notna().any()}
+        d = df.dropna(subset=list(meths.values()))
+        y = f"y_{h}"
+        if len(d) == 0 or d[y].sum() == 0:
+            out[name] = {"note": "no rows with every score and at least one onset"}
+            continue
+        r = evaluate.ap_table(d, meths, y, n_boot, seed)
+        r["success"] = bool(all(r["methods"][k]["model_beats_with_ci"] for k in evaluate.G2_MUST_BEAT
+                                if k in r["methods"])) and all(k in r["methods"] for k in evaluate.G2_MUST_BEAT)
+        r["rows_used"] = [len(d), len(df)]
+        out[name] = r
+        thr = basis["thresholds_bias3_from_calibration" if h == 60 else "thresholds_180_bias3_from_calibration"]
+        out[f"csi_bias3_{h}"] = score_methods(df, thr, meths, horizon=h, n_boot=n_boot, seed=seed)
+    return out
+
+
 # ---------- live season -------------------------------------------------------
 def live_frame(log_dirs, catalog: pd.DataFrame, coverage: pd.DataFrame, model_sha: str,
                start: datetime, end: datetime, season_start: datetime | None = None) -> pd.DataFrame:
@@ -157,6 +186,7 @@ def weekly_score(log_dirs, catalog: pd.DataFrame, coverage, g2_report: dict, fre
         res["note"] = "no verifying onsets in this window yet"
         return res
     res.update(score_methods(df, thr, METHODS_LIVE, n_boot=n_boot))
+    res["revision_endpoints"] = revision_endpoints(df, g2_report, "p_{h}", "gbm_p_{h}", n_boot=n_boot)
     if lamp_dir is not None:
         # LAMP on its own paired subset: gaps in the LAMP archive must not drop
         # rows from the other methods. IEM's archive may hold only 00/06/12/18Z
@@ -171,7 +201,10 @@ def weekly_score(log_dirs, catalog: pd.DataFrame, coverage, g2_report: dict, fre
     on = catalog[catalog["strict"].astype(bool)]
     ot = pd.to_datetime(on["onset"], utc=True)
     on = on[(ot >= pd.Timestamp(start)) & (ot < pd.Timestamp(end))]
-    lt = evaluate.lead_times(df, "p_180", thr["model"], onsets=on[["station", "onset"]])
+    # 180-min forecasts need the 180-min threshold (was the 60-min one; fixed
+    # 2026-11-30, AI-assisted (Claude), see ai_log.md)
+    thr180 = g2_report["lead_time"]["thresholds_180_from_calibration"]["model"]
+    lt = evaluate.lead_times(df, "p_180", thr180, onsets=on[["station", "onset"]])
     res["lead_time_min"] = {"onsets": int(len(lt)), "detected": int(lt.notna().sum()),
                             "median_detected": float(lt.median()) if lt.notna().any() else None}
     return res
@@ -195,7 +228,13 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     if g2.get("model_sha256") != _sha(Path(model_dir) / "squallnet.pt"):
         raise SystemExit("model differs from the one in the G2 report")
     if not g2.get("G2_pass_skill"):
-        raise SystemExit("this model did not pass G2; the holdout is only scored for the frozen G2 model")
+        # G2 failed twice; the freeze basis of the pre-registered revision
+        # protocol is the other allowed route (AI-assisted (Claude), 2026-11-30)
+        proto = config.RESULTS / str(g2.get("protocol", ""))
+        if g2.get("basis") != "stage2_revision" or not proto.is_file() \
+                or _sha(proto) != g2.get("protocol_sha256"):
+            raise SystemExit("this model did not pass G2 and has no freeze basis under the committed "
+                             "revision protocol; the holdout is only scored for the frozen model")
     stations_csv = Path(stations_csv or (config.PROCESSED / "stations_v1.csv"))
     verify_frozen(Path(model_dir), stations_csv)
     freeze = json.loads((Path(model_dir) / "freeze_record.json").read_text())
@@ -218,6 +257,7 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     res["dm_brier_model_vs_lightgbm"] = evaluate.diebold_mariano(
         (common["model_p60"] - common["y_60"]) ** 2, (common["gbm_p60"] - common["y_60"]) ** 2,
         pd.to_datetime(common["issue"], utc=True).dt.normalize(), common["weight"])
+    res["revision_endpoints"] = revision_endpoints(df, g2, "model_p{h}", "gbm_p{h}", n_boot=n_boot)
     res["strict_onsets_in_winter"] = int(hcat["strict"].astype(bool).sum())
     if warnings is not None:
         st = pd.read_csv(stations_csv)

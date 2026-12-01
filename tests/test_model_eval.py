@@ -256,3 +256,31 @@ def test_cv_select_follows_the_protocol():
     best = max(cands, key=lambda k: (s[k]["pooled_csi"], s[k]["mean_ap"]))
     assert s[r["chosen"]]["pooled_csi"] == s[best]["pooled_csi"]
     assert "SSP (context)" in s and "SSP (context)" not in r["ranking"]
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+def test_average_precision_matches_sklearn_with_ties_and_weights():
+    from sklearn.metrics import average_precision_score
+    rng = np.random.default_rng(3)
+    n = 4000
+    y = rng.random(n) < 0.02
+    s = np.round(rng.normal(0, 1, n) + 1.5 * y, 1)          # many tied scores
+    w = rng.choice([1.0, 3.0, 7.5], n)
+    assert evaluate.average_precision(s, y, w) == pytest.approx(
+        average_precision_score(y.astype(int), s, sample_weight=w), rel=1e-12)
+    # no skill -> about the event rate; perfect ranking -> 1
+    assert evaluate.average_precision(np.zeros(n), y, w) == pytest.approx(np.sum(w * y) / w.sum())
+    assert evaluate.average_precision(y.astype(float), y, w) == pytest.approx(1.0)
+
+
+def test_ap_table_paired_difference_favours_the_better_ranker():
+    df = synth_world(n=20000, seed=4, days=120)
+    rng = np.random.default_rng(4)
+    df["good"] = -df["tau_min"].clip(upper=400) + rng.normal(0, 20, len(df))   # informative
+    df["noise"] = rng.normal(0, 1, len(df))                                   # no skill
+    df["event_day"] = True
+    r = evaluate.ap_table(df, {"model": "good", "noise": "noise"}, "y_60", n_boot=100, seed=0)
+    assert r["methods"]["noise"]["model_beats_with_ci"]
+    lo, hi = r["methods"]["noise"]["model_minus_this_ci95"]
+    assert lo <= r["methods"]["noise"]["model_minus_this"] <= hi
+    assert r["methods"]["noise"]["ap"] < 3 * r["event_rate"]

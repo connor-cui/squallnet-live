@@ -362,6 +362,79 @@ def cv_select(frames: dict | None = None, candidates: dict | None = None, cfg_kw
             "horizon_min": horizon, "calibration_winter": cal_w, "train_winters": train_w}
 
 
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+REVISION_PROTOCOL = "stage2_revision_protocol.md"
+FREEZE_BASIS = "freeze_basis.json"
+BASIS_WINTERS = config.SPLITS["calibrate"] + config.SPLITS["g2_check"]   # 2023-24 + 2024-25
+FREQUENCY_BIAS = 3.0
+
+
+def freeze_basis(model_dir: Path, log=print, frames: dict | None = None) -> dict:
+    """results/stage2_revision_protocol.md section 3: keep the network and
+    LightGBM files byte for byte, refit both Platt calibrators (fixed code) on
+    2023-24 + 2024-25 pooled, and set every method's thresholds at 60 and 180
+    min on the same rows by (a) max CSI and (b) frequency bias 3. Writes a new
+    model folder and results/tables/freeze_basis.json, once. Never reads the
+    holdout. `frames` (winter -> features) exists for tests."""
+    import shutil
+    from .evaluate import PlattCalibrator, add_baseline_scores, average_precision, best_csi_threshold, \
+        bias_threshold, methods
+    out_json = config.RESULTS / "tables" / FREEZE_BASIS
+    if out_json.exists():
+        raise SystemExit(f"{out_json} exists: the freeze basis is computed once.")
+    proto = config.RESULTS / REVISION_PROTOCOL
+    if not proto.exists():
+        raise SystemExit(f"{proto} is missing: the protocol must be committed first")
+    _guard(BASIS_WINTERS)
+    src = Path(model_dir)
+    m, g, _old = load_bundle(src)
+    if frames is None:
+        frames = {w: pd.read_parquet(features_path(w)) for w in BASIS_WINTERS}
+    pool = pd.concat([frames[w] for w in BASIS_WINTERS], ignore_index=True)
+    cal_m = PlattCalibrator().fit(m.predict(pool), pool)
+    cal_g = PlattCalibrator().fit(g.predict(pool), pool)
+    dst = config.MODELS / f"v1r_{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"
+    dst.mkdir(parents=True, exist_ok=False)
+    for name in ("squallnet.pt", "gbm.pkl"):
+        shutil.copy2(src / name, dst / name)
+    with open(dst / "calibrators.pkl", "wb") as f:
+        pickle.dump({"model": cal_m, "gbm": cal_g}, f)
+    meta = json.loads((src / "meta.json").read_text()) if (src / "meta.json").exists() else {}
+    meta.update(network_from=src.name, calibration_winters=BASIS_WINTERS,
+                calibrator="Platt, fixed 2026-11-30 (tol 1e-10)", protocol=REVISION_PROTOCOL)
+    (dst / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
+    d = score_frame(pool, m, g, {"model": cal_m, "gbm": cal_g})
+    res = {"basis": "stage2_revision", "protocol": REVISION_PROTOCOL, "protocol_sha256": _sha(proto),
+           "G2_pass_skill": False, "G2_result": "failed on both attempts (g2_attempt1.json, g2_attempt2.json)",
+           "model_dir": f"models/{dst.name}", "network_from": src.name,
+           "model_sha256": _sha(dst / "squallnet.pt"), "calibrators_sha256": _sha(dst / "calibrators.pkl"),
+           "calibration_winters": BASIS_WINTERS, "frequency_bias": FREQUENCY_BIAS,
+           "feature_files_sha256": {features_path(w).name: _sha(features_path(w)) for w in BASIS_WINTERS}
+           if all(features_path(w).exists() for w in BASIS_WINTERS) else None,
+           "run_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    for h in (60, 180):
+        meths = methods(horizon=h)
+        common = d.dropna(subset=list(meths.values()))
+        y, w = common[f"y_{h}"], common["weight"]
+        csi = {k: best_csi_threshold(common[c], y, w) for k, c in meths.items()}
+        b3 = {k: bias_threshold(common[c], y, w, FREQUENCY_BIAS) for k, c in meths.items()}
+        res[f"rows_used_{h}"] = [len(common), len(d)]
+        res[f"onsets_{h}"] = float(w[y == 1].sum())
+        res[f"development_average_precision_{h}"] = {
+            k: average_precision(common[c].to_numpy(float), y.to_numpy(bool), w.to_numpy(float))
+            for k, c in meths.items()}
+        if h == 60:
+            res["thresholds_from_calibration"] = csi
+            res["thresholds_bias3_from_calibration"] = b3
+        else:
+            res["lead_time"] = {"thresholds_180_from_calibration": csi}
+            res["thresholds_180_bias3_from_calibration"] = b3
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(res, indent=2, default=str))
+    log(f"freeze basis -> {out_json}; model folder {dst}")
+    return res
+
+
 def load_bundle(model_dir: Path):
     from .model import FittedModel
     m = FittedModel.load(Path(model_dir) / "squallnet.pt")

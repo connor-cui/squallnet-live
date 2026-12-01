@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from squallnet import config, download, live, pipeline, season
+from squallnet import config, download, evaluate, live, pipeline, season
 from test_model_eval import synth_world
 from test_train_g2 import fake_project  # noqa: F401  (fixture)
 
@@ -49,7 +49,8 @@ LIVE_CAT = pd.DataFrame({"station": ["AAA"], "drop_start": [T("2026-12-20 14:40"
 COV = pd.DataFrame({"station": np.repeat(["AAA", "BBB"], 24 * 10),
                     "hour": list(pd.date_range("2026-12-13", periods=240, freq="h", tz="UTC")) * 2, "frac": 1.0})
 G2 = {"model_sha256": "m1", "thresholds_from_calibration": {"model": 0.3, "ssp": 1.0, "hrrr_vis": -1.0,
-                                                            "persistence": -1.0, "lightgbm": 0.3}}
+                                                            "persistence": -1.0, "lightgbm": 0.3},
+      "lead_time": {"thresholds_180_from_calibration": {"model": 0.3}}}
 FREEZE = {"files_sha256": {"squallnet.pt": "m1"}, "created_utc": "2026-12-15T00:00:00+00:00",
           "label_version": FINAL}
 
@@ -85,6 +86,10 @@ def test_weekly_score_counts_the_hit_and_checks_label(tmp_path):
     r = season.weekly_score([d], LIVE_CAT, COV, G2, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=50)
     m = r["methods"]["model"]
     assert m["hits"] >= 1 and m["misses"] == 0 and r["lead_time_min"]["detected"] == 1
+    # lead time uses the 180-min threshold, not the 60-min one (bug fixed 2026-11-30)
+    g2_hi = {**G2, "lead_time": {"thresholds_180_from_calibration": {"model": 2.0}}}
+    r = season.weekly_score([d], LIVE_CAT, COV, g2_hi, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=20)
+    assert r["lead_time_min"]["detected"] == 0
     assert {"lightgbm", "ssp", "hrrr_vis", "persistence"} <= set(r["methods"])
     with pytest.raises(SystemExit, match="frozen label"):
         season.weekly_score([d], LIVE_CAT.assign(label_version="final-other"), COV, G2, FREEZE,
@@ -290,3 +295,49 @@ def test_live_winter_months_are_refreshed():
     assert calls.count("2026-11-01T00:00Z") == 2
     assert calls.count("2026-12-01T00:00Z") == 2 and calls.count("2027-01-01T00:00Z") == 2
     assert not any(c.startswith("2027-02") or c.startswith("2027-03") for c in calls)
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+def test_freeze_basis_route_to_the_holdout(fake_project, tmp_path):
+    from squallnet.model import ModelConfig
+    info = pipeline.train_all(cfg=ModelConfig(epochs=3, patience=2), log=lambda *_: None)
+    src = Path(info["dir"])
+    with pytest.raises(SystemExit, match="protocol"):
+        pipeline.freeze_basis(src, log=lambda *_: None)            # protocol must exist first
+    proto = config.RESULTS / pipeline.REVISION_PROTOCOL
+    proto.write_text("pre-registered protocol\n")
+    b = pipeline.freeze_basis(src, log=lambda *_: None)
+    md = config.MODELS / Path(b["model_dir"]).name
+    # network and LightGBM byte for byte; calibrators refitted on 2023 + 2024
+    assert (md / "squallnet.pt").read_bytes() == (src / "squallnet.pt").read_bytes()
+    assert (md / "gbm.pkl").read_bytes() == (src / "gbm.pkl").read_bytes()
+    assert b["calibration_winters"] == [2023, 2024] and b["G2_pass_skill"] is False
+    for key in ("thresholds_from_calibration", "thresholds_bias3_from_calibration",
+                "thresholds_180_bias3_from_calibration"):
+        assert set(b[key]) == {"model", "lightgbm", "ssp", "hrrr_vis", "hrrr_vis_n10", "hrrr_vis_n25", "persistence"}
+    assert set(b["lead_time"]["thresholds_180_from_calibration"]) == set(b["thresholds_from_calibration"])
+    with pytest.raises(SystemExit, match="once"):
+        pipeline.freeze_basis(src, log=lambda *_: None)
+    # freeze, then the one-time holdout score carries the pre-registered endpoints
+    st_csv = config.PROCESSED / "stations_v1.csv"
+    pd.DataFrame({"station": ["AAA"], "lat": [42.0], "lon": [-80.0], "covers_study": [True]}).to_csv(st_csv, index=False)
+    (md / "freeze_record.json").write_text(json.dumps(live.freeze_record(md, st_csv, {"label_version": FINAL})))
+    _holdout_features()
+    bp = config.RESULTS / "tables" / pipeline.FREEZE_BASIS
+    proto.write_text("edited after the fact\n")                     # a changed protocol is refused
+    with pytest.raises(SystemExit, match="revision protocol"):
+        season.holdout_score(md, bp, n_boot=10)
+    proto.write_text("pre-registered protocol\n")
+    r = season.holdout_score(md, bp, n_boot=20)
+    e = r["revision_endpoints"]
+    assert e["primary_ap_60"]["methods"]["ssp"]["model_minus_this_ci95"][0] <= e["primary_ap_60"]["methods"]["ssp"]["model_minus_this"]
+    assert isinstance(e["primary_ap_60"]["success"], bool) and "key_secondary_ap_180" in e
+    assert e["csi_bias3_60"]["methods"]["model"]["threshold"] == b["thresholds_bias3_from_calibration"]["model"]
+    assert r["methods"]["model"]["threshold"] == b["thresholds_from_calibration"]["model"]
+
+
+def test_bias_threshold_gives_the_requested_alarm_count():
+    s = np.arange(100, dtype=float)
+    y = np.zeros(100, bool); y[[99, 90, 50, 10]] = True               # 4 events
+    thr = evaluate.bias_threshold(s, y, np.ones(100), 3.0)
+    assert (s >= thr).sum() == 12

@@ -161,6 +161,18 @@ def best_csi_threshold(score, y, w) -> float:
     return float(t[int(np.argmax(csi))])
 
 
+def bias_threshold(score, y, w, bias: float) -> float:
+    """Highest threshold at which the (weighted) number of alarms reaches
+    `bias` x the number of events (frequency bias). Operating point (b) of
+    results/stage2_revision_protocol.md. AI-assisted (Claude), 2026-11-30,
+    see ai_log.md."""
+    t, a, b, P = _sweep(score, y, w)
+    if not len(t) or P <= 0:
+        return float("nan")
+    k = int(np.searchsorted(a + b, bias * P))
+    return float(t[min(k, len(t) - 1)])
+
+
 def threshold_for_far(score, y, w, target_far: float) -> float:
     """Lowest threshold whose FAR is at or below target (for matching NWS
     warnings), searched exactly over every distinct score."""
@@ -247,6 +259,46 @@ def scores_table(d: pd.DataFrame, thresholds: dict, meths: dict, y: str, n_boot:
         for k in keys:
             if k != model_key:
                 out[k]["model_minus_this_csi"] = float(out[model_key]["csi"] - out[k]["csi"])
+    return out
+
+
+# AI-assisted (Claude), 2026-11-30, see ai_log.md
+# Threshold-free primary endpoint pre-registered in results/stage2_revision_protocol.md.
+def average_precision(score, y, w) -> float:
+    """Weighted average precision: the area under the precision-recall step
+    curve, sum over thresholds of (recall gain) x precision, with tied scores
+    grouped (same definition as sklearn's average_precision_score). A forecast
+    with no skill scores the event rate. NaN scores never alarm, as in
+    contingency()."""
+    t, a, b, P = _sweep(score, y, w)
+    if P <= 0 or not len(t):
+        return float("nan")
+    prec = np.divide(a, a + b, out=np.zeros_like(a), where=(a + b) > 0)
+    return float(np.sum(np.diff(np.r_[0.0, a / P]) * prec))
+
+
+def ap_table(d: pd.DataFrame, meths: dict, y: str, n_boot: int, seed: int,
+             model_key: str = "model") -> dict:
+    """Average precision per method with 95 % day-bootstrap CIs, and the paired
+    CI of (model AP - method AP) from the same resamples."""
+    keys = list(meths)
+    sub = d[["issue", "weight", y] + (["event_day"] if "event_day" in d else []) + list(meths.values())]
+
+    def stat(x):
+        yy, ww = x[y].to_numpy(bool), x["weight"].to_numpy(float)
+        return np.array([average_precision(x[meths[k]].to_numpy(float), yy, ww) for k in keys])
+    point = stat(sub)
+    dist = day_bootstrap(sub, stat, n_boot, seed)
+    w = sub["weight"].to_numpy(float)
+    out = {"event_rate": float(np.sum(w * sub[y].to_numpy(float)) / w.sum()), "methods": {}}
+    jm = keys.index(model_key) if model_key in keys else None
+    for j, k in enumerate(keys):
+        r = {"ap": float(point[j]), "ap_ci95": ci(dist[:, j])}
+        if jm is not None and k != model_key:
+            lo, hi = ci(dist[:, jm] - dist[:, j])
+            r.update(model_minus_this=float(point[jm] - point[j]), model_minus_this_ci95=(lo, hi),
+                     model_beats_with_ci=bool(lo > 0))
+        out["methods"][k] = r
     return out
 
 
