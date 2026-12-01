@@ -118,7 +118,8 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
       - primary endpoint for the holdout and the live season: the paired average-precision CI at 60 min against the SSP and the three HRRR VIS baselines;
       - the G2 failure stays reported as it is.
     - Freeze basis computed: `models/v1r_20261201T002708`, `results/freeze_basis_review.md`.
-    - Next: freeze, then the Stage 3 dry run (the GitHub repo needs Connor's OK).
+    - Live smoke test (one hour, scratch only, temporary freeze record; 2026-12-01 00:20 UTC): 207 stations forecast in 173 s, on time, newest HRRR cycle used, LAMP archived. All 32 live inputs within their training ranges.
+    - Next: freeze right before the Stage 3 dry run. The freeze also hashes the forecasting code, so it waits until the run environment is settled. The GitHub repo needs Connor's OK.
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
 
