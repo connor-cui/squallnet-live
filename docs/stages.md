@@ -119,7 +119,8 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
       - the G2 failure stays reported as it is.
     - Freeze basis computed: `models/v1r_20261201T002708`, `results/freeze_basis_review.md`.
     - Live smoke test (one hour, scratch only, temporary freeze record; 2026-12-01 00:20 UTC): 207 stations forecast in 173 s, on time, newest HRRR cycle used, LAMP archived. All 32 live inputs within their training ranges.
-    - Next: freeze right before the Stage 3 dry run. The freeze also hashes the forecasting code, so it waits until the run environment is settled. The GitHub repo needs Connor's OK.
+    - **Frozen 2026-12-02 05:17 UTC** (Connor's OK to go public and run autonomously): `freeze --model-dir models/v1r_20261201T002708 --g2-report results/tables/freeze_basis.json`, copied to `models/frozen/`, tag `model-v1-frozen`. Network sha256 `a41671a83e2f2f0ac118cf85439e6b248ebf4988e96fd63f8d2efa9b6bba373b`, calibrators `ef0b8ad782118c31fc205a2612b6963ffbc84b50622ca73daa2f5cfcbdb21547`, code `691a65fdb50ecc8846aace7529f208b409cafebe01bfc5e8bc28654e9b7d842d`.
+    - Next: public repo `connor-cui/squallnet-live`, Actions schedule on, 3-day dry run (G3).
 
 ## Stage 2: final label, training data, baselines and model v1 (about December 1 – 12)
 
