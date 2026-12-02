@@ -427,7 +427,8 @@ SEED_NOISE = "v1#1"
 
 def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1", n_boot: int = 2000,
             horizons=(60, 180), log=print, tag: str = "", fit_fns: dict | None = None,
-            cache: bool = True, out_dir: Path | None = None, decision_run: bool = False) -> dict:
+            cache: bool = True, out_dir: Path | None = None, decision_run: bool = False,
+            family: tuple | None = None) -> dict:
     """Leave-one-winter-out comparison of candidates and baselines
     (results/challengers/protocol.md). Writes results/challengers/compare_<tag>.json.
     Verdicts are the protocol decision only when decision_run is True;
@@ -449,6 +450,8 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
            "protocol": "results/challengers/protocol.md", "decision_run": decision_run,
            "winters": sorted(frames), "folds": fold_plan(sorted(frames)), "seeds": list(seeds),
            "reference": reference, "candidates": names, "n_boot": n_boot, "horizons": {}}
+    if family is not None:
+        res["family"] = list(family)
     for h in horizons:
         bm = {k: c for k, c in methods(horizon=h).items() if k not in ("model", "lightgbm")}
         common = base.dropna(subset=list(bm.values())).reset_index(drop=True)
@@ -533,7 +536,10 @@ def _verdicts(tab: dict, family, m: float | None) -> tuple[dict, dict, dict]:
 
 def decide(res: dict, min_margin: float = 0.005) -> dict:
     """Decision rules of results/challengers/protocol.md section 4, at 60 and
-    180 min, with the LightGBM ladder and shadow-model eligibility."""
+    180 min, with the LightGBM ladder and shadow-model eligibility. The Holm
+    family is round 1's (PROTOCOL_FAMILY) unless the run names another
+    (round 2, protocol section 7)."""
+    fam = tuple(res.get("family") or PROTOCOL_FAMILY)
     tabs = {h: res["horizons"][h]["pooled"] for h in res["horizons"]}
     t60 = tabs.get("60")
     if t60 is None:
@@ -545,9 +551,9 @@ def decide(res: dict, min_margin: float = 0.005) -> dict:
         m, m_note = max(min_margin, abs(s1["minus_reference"])), f"max({min_margin}, |AP(v1#1) - AP(v1)|)"
     out = {"status": "DECISION RUN" if res.get("decision_run") else
            "PROVISIONAL (not the protocol decision run; family incomplete)",
-           "margin_m": m, "margin_rule": m_note, "family": list(PROTOCOL_FAMILY), "by_horizon": {}}
+           "margin_m": m, "margin_rule": m_note, "family": list(fam), "by_horizon": {}}
     for h, tab in tabs.items():
-        ps, holm, verdict = _verdicts(tab, PROTOCOL_FAMILY, m)
+        ps, holm, verdict = _verdicts(tab, fam, m)
         out["by_horizon"][h] = {"holm_p": ps, "holm_pass": holm, "verdict": verdict}
     # LightGBM ladder: is the physics model non-inferior to the tuned GBM?
     # Upper CI of (lgbm_tuned - v1) below m. This is the opposite test of the
@@ -560,9 +566,9 @@ def decide(res: dict, min_margin: float = 0.005) -> dict:
     # Shadow eligibility: better at 60 and not worse at 180; simplest first.
     v60 = out["by_horizon"]["60"]["verdict"]
     v180 = out["by_horizon"].get("180", {}).get("verdict", {})
-    elig = [n for n in PROTOCOL_FAMILY if v60.get(n) == "better than reference" and v180.get(n) != "worse"]
+    elig = [n for n in fam if v60.get(n) == "better than reference" and v180.get(n) != "worse"]
     members = lambda n: len(_parse(n)[1]) * (5 if n == "v1_negbag5" else 1)
-    elig.sort(key=lambda n: (members(n), PROTOCOL_FAMILY.index(n)))
+    elig.sort(key=lambda n: (members(n), fam.index(n)))
     out["shadow_eligible"] = elig
     out["shadow_proposal"] = elig[0] if elig and res.get("decision_run") else None
     return out

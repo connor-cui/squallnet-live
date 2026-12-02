@@ -65,3 +65,23 @@ def test_round2_candidates_run_in_the_harness(monkeypatch):
     for n in challenger.ROUND2:
         p = challenger.CANDIDATES[n](tr, va, 0).predict(va).to_numpy()
         assert p.shape == (len(va), 4) and (np.diff(p, axis=1) >= -1e-9).all(), n
+
+
+def test_round2_family_is_used_for_holm_and_shadow():
+    from squallnet import challenger
+    row = lambda d, lo, hi, p, won: {"minus_reference": d, "minus_reference_ci95": (lo, hi),
+                                     "p_one_sided_better": p, "folds_won": won}
+    t60 = {"v1": {}, "v1#1": row(-0.006, -0.02, 0.01, 0.8, 2),
+           "v2_seg": row(0.02, 0.005, 0.04, 0.0005, 4), "v2_prior": row(0.0, -0.004, 0.004, 0.5, 3)}
+    fam = tuple(challenger.ROUND2)
+    res = {"reference": "v1", "decision_run": True, "family": list(fam),
+           "horizons": {"60": {"pooled": t60}, "180": {"pooled": t60}}}
+    d = challenger.decide(res)
+    v = d["by_horizon"]["60"]["verdict"]
+    assert set(v) == set(fam) and d["family"] == list(fam)
+    assert v["v2_seg"] == "better than reference"          # p 0.001 <= 0.05/5
+    assert v["v2_prior"] == "non-inferior (no detectable gain)"
+    assert v["v2_full"] == "not run or crashed"
+    assert d["shadow_proposal"] == "v2_seg"
+    res.pop("family")                                        # no family named: round 1's, unchanged
+    assert set(challenger.decide(res)["by_horizon"]["60"]["verdict"]) == set(challenger.PROTOCOL_FAMILY)
