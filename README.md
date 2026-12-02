@@ -116,7 +116,7 @@ Weekly, about 5 days behind (the IEM 1-minute data lags):
     --catalog data/processed/catalog_live_final.parquet --coverage data/processed/onemin_coverage_live.parquet `
     --g2-report results/tables/g2_attempt1.json --lamp-dir <live-data>/live/archive/lamp
 ```
-Once, for the held-out 2025–26 winter: run `download --winters 2025`, `metar-download --winters 2025`, then `catalog --holdout`, `radar-label --holdout`, `lake-tasks --holdout`, the Colab notebook with `HOLDOUT = True`, `lake-final --holdout`, `sample-days --holdout --seed <seed>`, `hrrr-tasks --holdout`, the notebook again, and `build-features --holdout`. Finally `holdout-score --model-dir models/frozen --g2-report results/tables/g2_attempt1.json`. It runs once and refuses a second time. Don't open the holdout files before that.
+Once, for the held-out 2025–26 winter: run `download --winters 2025`, `metar-download --winters 2025`, then `catalog --holdout`, `radar-label --holdout`, `lake-tasks --holdout`, the Colab notebook with `HOLDOUT = True`, `lake-final --holdout`, `sample-days --holdout --seed <seed>`, `hrrr-tasks --holdout`, the notebook again, and `build-features --holdout`. Finally `holdout-score --model-dir models/frozen --g2-report results/tables/freeze_basis.json` (G2 failed, so the code accepts only the freeze basis of `results/stage2_revision_protocol.md`). It runs once and refuses a second time. Don't open the holdout files before that.
 
 For the holdout's NWS comparison, give `holdout-score` the IEM warning archive for 2025–26 (`--warnings <sbw.geojson>`). That way everything is computed in its one run.
 
