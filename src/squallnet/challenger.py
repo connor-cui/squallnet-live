@@ -113,10 +113,12 @@ def subsample_negative_days(df: pd.DataFrame, frac: float, seed: int) -> pd.Data
     ev = df["event_day"].to_numpy(bool)
     days = np.unique(day[~ev].to_numpy())
     rng = np.random.default_rng(seed)
-    keep_days = set(rng.choice(days, size=max(1, int(round(frac * len(days)))), replace=False)) if len(days) else set()
+    k = max(1, int(round(frac * len(days)))) if len(days) else 0
+    keep_days = set(rng.choice(days, size=k, replace=False)) if k else set()
     keep = ev | day.isin(keep_days).to_numpy()
     out = df.loc[keep].copy()
-    out.loc[~out["event_day"].to_numpy(bool), "weight"] /= frac
+    if k:   # divide by the realised sampling probability k/n (audit 2026-12-02)
+        out.loc[~out["event_day"].to_numpy(bool), "weight"] /= k / len(days)
     return out
 
 
@@ -195,29 +197,83 @@ def load_frames(winters=DEV_WINTERS) -> dict:
     return {w: pd.read_parquet(features_path(w)) for w in winters}
 
 
-def _cache_path(name, test, seed, tag=""):
-    return CACHE / f"{name}{tag}_test{test}_seed{seed}.parquet"
+# Cache provenance (audit 2026-12-02): a cached prediction is reused only if
+# everything that defines it matches: recipe source, the code it calls, config
+# overrides, the fold's winters, the seed and the exact frames. Rows carry
+# station and issue and are checked against the frame on load.
+RECIPE_CODE = ("model.py", "gbm.py", "features.py", "dataset.py")
+
+
+def _recipe_sha(fit_fn) -> str:
+    import hashlib
+    import inspect
+    h = hashlib.sha256()
+    h.update(inspect.getsource(fit_fn).encode())
+    for obj in (_cfg, subsample_negative_days, _Bag, TunedGBM):
+        h.update(inspect.getsource(obj).encode())
+    here = Path(__file__).resolve().parent
+    for f in RECIPE_CODE:
+        h.update((here / f).read_bytes().replace(b"\r\n", b"\n"))
+    h.update(json.dumps(CFG_OVERRIDES, sort_keys=True, default=str).encode())
+    return h.hexdigest()
+
+
+_FRAME_SHA: dict = {}
+
+
+def _frame_sha(df: pd.DataFrame) -> str:
+    import hashlib
+    key = id(df)
+    if key not in _FRAME_SHA or _FRAME_SHA[key][0] is not df:
+        v = pd.util.hash_pandas_object(df, index=False).to_numpy()
+        _FRAME_SHA[key] = (df, hashlib.sha256(v.tobytes()).hexdigest())
+    return _FRAME_SHA[key][1]
+
+
+def _cache_path(name, fold: dict, seed: int, frames: dict, fit_fn) -> Path:
+    import hashlib
+    meta = {"name": name, "fold": fold, "seed": seed, "recipe": _recipe_sha(fit_fn),
+            "frames": {w: _frame_sha(frames[w]) for w in [fold["test"], fold["valid"]] + list(fold["train"])}}
+    key = hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()[:16]
+    return CACHE / f"{name}_test{fold['test']}_seed{seed}_{key}.parquet"
+
+
+def is_cached(name: str, frames: dict, seeds) -> bool:
+    fn = CANDIDATES[name]
+    return all(_cache_path(name, f, s, frames, fn).exists() for f in fold_plan(sorted(frames)) for s in seeds)
+
+
+def _check_rows(z: pd.DataFrame, df: pd.DataFrame, what: str):
+    if len(z) != len(df) or not (z["station"].to_numpy() == df["station"].to_numpy()).all() \
+            or not (pd.to_datetime(z["issue"], utc=True).to_numpy() == pd.to_datetime(df["issue"], utc=True).to_numpy()).all():
+        raise RuntimeError(f"cached {what} predictions do not line up with the frame rows")
 
 
 def oof_predictions(name: str, frames: dict, seeds=(0,), refit: bool = False, log=print,
                     fit_fn: Callable | None = None, cache: bool = True) -> pd.DataFrame:
     """Out-of-fold predictions for one candidate: for each fold, the mean over
     `seeds` of the raw probabilities, then Platt-calibrated on the fold's
-    validation winter. Returns KEEP columns + raw_p{h} + p{h}."""
+    validation winter. Returns KEEP columns + raw_p{h} + p{h}. A custom
+    `fit_fn` (tests) never reads or writes the cache."""
     from .evaluate import PlattCalibrator
+    if fit_fn is not None:
+        cache = False
     fit_fn = fit_fn or CANDIDATES[name]
     _guard(list(frames))
     parts = []
     for f in fold_plan(sorted(frames)):
         tr = pd.concat([frames[w] for w in f["train"]], ignore_index=True)
-        va, te = frames[f["valid"]], frames[f["test"]]
+        va, te = frames[f["valid"]].reset_index(drop=True), frames[f["test"]].reset_index(drop=True)
         pv, pt = [], []
         for s in seeds:
-            cp = _cache_path(name, f["test"], s)
+            cp = _cache_path(name, f, s, frames, fit_fn) if cache else None
             if cache and cp.exists() and not refit:
                 z = pd.read_parquet(cp)
-                pv.append(z[z["part"] == "valid"].drop(columns="part").reset_index(drop=True))
-                pt.append(z[z["part"] == "test"].drop(columns="part").reset_index(drop=True))
+                zv, zt = z[z["part"] == "valid"].reset_index(drop=True), z[z["part"] == "test"].reset_index(drop=True)
+                _check_rows(zv, va, "validation"), _check_rows(zt, te, "test")
+                cols = [f"p_{h}" for h in HORIZONS]
+                pv.append(zv[cols])
+                pt.append(zt[cols])
                 continue
             t0 = time.time()
             m = fit_fn(tr, va, s)
@@ -225,7 +281,8 @@ def oof_predictions(name: str, frames: dict, seeds=(0,), refit: bool = False, lo
             log(f"{name} test={f['test']} seed={s}: fitted in {time.time() - t0:.0f} s")
             if cache:
                 CACHE.mkdir(parents=True, exist_ok=True)
-                pd.concat([a.assign(part="valid"), b.assign(part="test")], ignore_index=True).to_parquet(cp)
+                rows = lambda d, p, part: pd.concat([d[["station", "issue"]], p], axis=1).assign(part=part)
+                pd.concat([rows(va, a, "valid"), rows(te, b, "test")], ignore_index=True).to_parquet(cp)
             pv.append(a)
             pt.append(b)
         rv, rt = sum(pv) / len(pv), sum(pt) / len(pt)
@@ -240,12 +297,14 @@ def oof_predictions(name: str, frames: dict, seeds=(0,), refit: bool = False, lo
 
 
 def baseline_frame(frames: dict) -> pd.DataFrame:
-    from .evaluate import add_baseline_scores
-    d = pd.concat([frames[w] for w in sorted(frames)], ignore_index=True)
+    """KEEP columns + baseline scores for every development row, in the same
+    order as oof_predictions. Only the needed columns are copied (memory)."""
+    from .evaluate import BASELINE_SCORES, add_baseline_scores
+    src = sorted({c for c, _ in BASELINE_SCORES.values()})
+    d = pd.concat([frames[w][[c for c in KEEP + src if c in frames[w]]] for w in sorted(frames)],
+                  ignore_index=True)
     d = add_baseline_scores(d)
-    cols = KEEP + [c for c in d.columns if c.endswith("_score_1h") or c.endswith("_score_3h")
-                   or c == "persist_score"]
-    return d[cols]
+    return d[[c for c in d.columns if c not in src]]
 
 
 class FastAPBootstrap:
@@ -256,7 +315,9 @@ class FastAPBootstrap:
     each row weight w * (times its day was drawn). Each method's rows are
     sorted by score once; a resample is then cumulative sums over the fixed
     order. Same AP definition as evaluate.average_precision (ties grouped,
-    NaN scores never alarm, positives with NaN scores count as misses)."""
+    NaN scores never alarm, positives with NaN scores count as misses).
+    It uses its own random stream: distributionally the same as
+    day_bootstrap, not resample-for-resample identical."""
 
     def __init__(self, df: pd.DataFrame, y_col: str, score_cols: dict):
         self.y = df[y_col].to_numpy(bool)
@@ -269,29 +330,34 @@ class FastAPBootstrap:
         self.strata = [np.flatnonzero(ev[first]), np.flatnonzero(~ev[first])]
         self.n_days = len(uniq)
         self.keys = list(score_cols)
+        self.pos_day = codes[self.y]
+        self.pos_w = self.w[self.y]
         self.prep = {}
         for k, c in score_cols.items():
             s = df[c].to_numpy(float)
             ok = np.flatnonzero(~np.isnan(s))
             o = ok[np.argsort(-s[ok], kind="stable")]
             ss = s[o]
-            last = np.r_[ss[1:] != ss[:-1], True] if len(ss) else np.zeros(0, bool)
-            self.prep[k] = (o, np.flatnonzero(last))
+            last = np.flatnonzero(np.r_[ss[1:] != ss[:-1], True]) if len(ss) else np.zeros(0, int)
+            yo = self.y[o]
+            # precomputed per method (audit 2026-12-02, speed): positive and
+            # negative base weights and day codes in score order
+            self.prep[k] = (np.where(yo, self.w[o], 0.0), np.where(yo, 0.0, self.w[o]), codes[o], last)
 
-    def _ap(self, k, wt):
-        o, ends = self.prep[k]
-        P = np.sum(wt[self.y])
-        if P <= 0 or not len(o):
+    def _ap(self, k, mult):
+        wp, wn, dc, ends = self.prep[k]
+        if mult is None:
+            a, b, P = np.cumsum(wp)[ends], np.cumsum(wn)[ends], self.pos_w.sum()
+        else:
+            m = mult[dc]
+            a, b, P = np.cumsum(wp * m)[ends], np.cumsum(wn * m)[ends], np.sum(self.pos_w * mult[self.pos_day])
+        if P <= 0 or not len(ends):
             return float("nan")
-        yo, wo = self.y[o], wt[o]
-        a = np.cumsum(np.where(yo, wo, 0.0))[ends]
-        b = np.cumsum(np.where(yo, 0.0, wo))[ends]
         prec = np.divide(a, a + b, out=np.zeros_like(a), where=(a + b) > 0)
         return float(np.sum(np.diff(np.r_[0.0, a / P]) * prec))
 
     def point(self, mult=None):
-        wt = self.w if mult is None else self.w * mult[self.day_code]
-        return np.array([self._ap(k, wt) for k in self.keys])
+        return np.array([self._ap(k, mult) for k in self.keys])
 
     def run(self, n_boot: int, seed: int = 0) -> np.ndarray:
         rng = np.random.default_rng(seed)
@@ -305,7 +371,7 @@ class FastAPBootstrap:
         return out
 
 
-def _parse(n: str, seeds):
+def _parse(n: str, seeds=(0,)):
     """'name' -> (name, seeds); 'name@k' -> seeds 0..k-1 averaged;
     'name#s' -> seed s alone. Cached single-seed fits are shared, so v1@5
     adds only seeds 1-4 to v1, and v1#1 is seed 1 of v1@2."""
@@ -318,11 +384,19 @@ def _parse(n: str, seeds):
     return n, tuple(seeds)
 
 
+# The Holm family of results/challengers/protocol.md section 3, fixed in code
+# (audit 2026-12-02). Members not run or crashed count in the family with p = 1.
+PROTOCOL_FAMILY = ("v1@2", "lgbm_tuned", "lgbm_mono", "v1_pw1", "v1_negbag5", "v1@5")
+SEED_NOISE = "v1#1"
+
+
 def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1", n_boot: int = 2000,
             horizons=(60, 180), log=print, tag: str = "", fit_fns: dict | None = None,
-            cache: bool = True, out_dir: Path | None = None) -> dict:
+            cache: bool = True, out_dir: Path | None = None, decision_run: bool = False) -> dict:
     """Leave-one-winter-out comparison of candidates and baselines
-    (results/challengers/protocol.md). Writes results/challengers/compare_<tag>.json."""
+    (results/challengers/protocol.md). Writes results/challengers/compare_<tag>.json.
+    Verdicts are the protocol decision only when decision_run is True;
+    otherwise they are labelled provisional."""
     from .evaluate import average_precision, brier, ci, methods
     frames = frames if frames is not None else load_frames()
     names = list(dict.fromkeys([reference] + list(names)))
@@ -330,11 +404,14 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
     for n in names:
         b, sd = _parse(n, seeds)
         o = oof_predictions(b, frames, sd, log=log, fit_fn=(fit_fns or {}).get(b), cache=cache)
+        if not ((o["station"].to_numpy() == base["station"].to_numpy()).all()
+                and (o["issue"].to_numpy() == base["issue"].to_numpy()).all()):
+            raise RuntimeError(f"{n}: out-of-fold rows do not line up with the baseline rows")
         for h in HORIZONS:
             base[f"{n}_p{h}"] = o[f"p{h}"].to_numpy()
             base[f"{n}_raw_p{h}"] = o[f"raw_p{h}"].to_numpy()
     res = {"run_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "protocol": "results/challengers/protocol.md",
+           "protocol": "results/challengers/protocol.md", "decision_run": decision_run,
            "winters": sorted(frames), "folds": fold_plan(sorted(frames)), "seeds": list(seeds),
            "reference": reference, "candidates": names, "n_boot": n_boot, "horizons": {}}
     for h in horizons:
@@ -350,9 +427,11 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
         meths = {n: f"{n}_p{h}" for n in names}
         meths.update(bm)
         keys = list(meths)
+        t0 = time.time()
         fb = FastAPBootstrap(common, f"y_{h}", meths)
         point = fb.point()
         dist = fb.run(n_boot, 0)
+        log(f"{h} min bootstrap: {n_boot} resamples in {time.time() - t0:.0f} s")
         jr = keys.index(reference)
         rate = float(w[y].sum() / w.sum())
         table = {}
@@ -382,31 +461,73 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
     return res
 
 
-def decide(res: dict, horizon: str = "60", min_margin: float = 0.005) -> dict:
-    """Decision rules of results/challengers/protocol.md section 4."""
-    t = res["horizons"].get(horizon)
-    if t is None:
-        return {}
-    ref = res["reference"]
-    tab = t["pooled"]
-    seed1 = f"{ref}#1" if f"{ref}#1" in res["candidates"] else None
-    m = max(min_margin, abs(tab[seed1]["minus_reference"])) if seed1 else min_margin
-    cands = [n for n in res["candidates"] if n not in (ref, seed1)]
-    ps = {n: min(1.0, 2 * tab[n]["p_one_sided_better"]) for n in cands}   # Holm on 2 x one-sided share
+def _verdicts(tab: dict, family, m: float | None) -> tuple[dict, dict, dict]:
+    """Holm over the whole family (missing members p = 1) and one verdict each.
+    Precedence (documented): not run > invalid > worse > better > CI above 0
+    but not confirmed > non-inferior > no detectable difference."""
+    ps = {}
+    for n in family:
+        r = tab.get(n)
+        p = r.get("p_one_sided_better") if r else None
+        ps[n] = 1.0 if p is None or not np.isfinite(p) else min(1.0, 2 * p)
     holm, still = {}, True
-    for i, n in enumerate(sorted(cands, key=lambda n: ps[n])):
-        ok = still and ps[n] <= 0.05 / (len(cands) - i)
+    for i, n in enumerate(sorted(family, key=lambda n: ps[n])):
+        ok = still and ps[n] <= 0.05 / (len(family) - i)
         holm[n], still = ok, still and ok
     verdict = {}
-    for n in cands:
-        lo, hi = tab[n]["minus_reference_ci95"]
-        if lo > 0 and tab[n]["folds_won"] >= 3 and holm[n]:
-            verdict[n] = "better than reference"
+    for n in family:
+        r = tab.get(n)
+        if r is None:
+            verdict[n] = "not run or crashed"
+            continue
+        lo, hi = r["minus_reference_ci95"]
+        if not (np.isfinite(lo) and np.isfinite(hi) and np.isfinite(r["minus_reference"])):
+            verdict[n] = "invalid (NaN)"
         elif hi < 0:
             verdict[n] = "worse"
-        elif lo > -m:
+        elif lo > 0 and r["folds_won"] >= 3 and holm[n]:
+            verdict[n] = "better than reference"
+        elif lo > 0:
+            verdict[n] = "CI above 0, not confirmed (folds won or Holm)"
+        elif m is not None and lo > -m:
             verdict[n] = "non-inferior (no detectable gain)"
         else:
             verdict[n] = "no detectable difference"
-    return {"horizon_min": int(horizon), "margin_m": m, "seed_noise_from": seed1, "holm_p": ps,
-            "holm_pass": holm, "verdict": verdict}
+    return ps, holm, verdict
+
+
+def decide(res: dict, min_margin: float = 0.005) -> dict:
+    """Decision rules of results/challengers/protocol.md section 4, at 60 and
+    180 min, with the LightGBM ladder and shadow-model eligibility."""
+    tabs = {h: res["horizons"][h]["pooled"] for h in res["horizons"]}
+    t60 = tabs.get("60")
+    if t60 is None:
+        return {}
+    s1 = t60.get(SEED_NOISE)
+    if s1 is None or not np.isfinite(s1.get("minus_reference", np.nan)):
+        m, m_note = None, "no seed-noise margin (v1#1 missing or NaN): non-inferiority not assessed"
+    else:
+        m, m_note = max(min_margin, abs(s1["minus_reference"])), f"max({min_margin}, |AP(v1#1) - AP(v1)|)"
+    out = {"status": "DECISION RUN" if res.get("decision_run") else
+           "PROVISIONAL (not the protocol decision run; family incomplete)",
+           "margin_m": m, "margin_rule": m_note, "family": list(PROTOCOL_FAMILY), "by_horizon": {}}
+    for h, tab in tabs.items():
+        ps, holm, verdict = _verdicts(tab, PROTOCOL_FAMILY, m)
+        out["by_horizon"][h] = {"holm_p": ps, "holm_pass": holm, "verdict": verdict}
+    # LightGBM ladder: is the physics model non-inferior to the tuned GBM?
+    # Upper CI of (lgbm_tuned - v1) below m. This is the opposite test of the
+    # lgbm_tuned verdict above, which asks whether lgbm_tuned beats v1.
+    lad = t60.get("lgbm_tuned")
+    if lad is not None and m is not None:
+        hi = lad["minus_reference_ci95"][1]
+        out["ladder_v1_noninferior_to_lgbm_tuned"] = bool(np.isfinite(hi) and hi < m)
+        out["ladder_lgbm_tuned_better_than_v1"] = out["by_horizon"]["60"]["verdict"]["lgbm_tuned"] == "better than reference"
+    # Shadow eligibility: better at 60 and not worse at 180; simplest first.
+    v60 = out["by_horizon"]["60"]["verdict"]
+    v180 = out["by_horizon"].get("180", {}).get("verdict", {})
+    elig = [n for n in PROTOCOL_FAMILY if v60.get(n) == "better than reference" and v180.get(n) != "worse"]
+    members = lambda n: len(_parse(n)[1]) * (5 if n == "v1_negbag5" else 1)
+    elig.sort(key=lambda n: (members(n), PROTOCOL_FAMILY.index(n)))
+    out["shadow_eligible"] = elig
+    out["shadow_proposal"] = elig[0] if elig and res.get("decision_run") else None
+    return out

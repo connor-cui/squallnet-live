@@ -48,3 +48,14 @@ Let ΔAP = AP(candidate) − AP(v1), pooled at 60 min.
 - Brier score and reliability per candidate after Platt.
 - AP against the SSP and three HRRR VIS variants, as context.
 - The share of onsets where the SSP is exactly 0 (SSP ties).
+
+## 6. Amendment before any challenger fit (2026-12-02, after an independent code audit)
+
+An independent AI audit of commit `2385a7c` found no leakage, but found that the code did not yet enforce sections 3-4 exactly. These fixes were made before any challenger was fitted. The reference run that had started was stopped, and its cached fits were set aside unused.
+
+- **Cache provenance.** A cached prediction is reused only if the recipe source, the code it calls, config overrides, the fold winters, the seed and a hash of the exact feature frames all match. Cached rows carry station and issue time and are checked against the frame on load. Test-only fitting functions never touch the cache.
+- **Fixed family.** The Holm family is the section 3 list (`v1@2`, `lgbm_tuned`, `lgbm_mono`, `v1_pw1`, `v1_negbag5`, `v1@5`), hard-coded. A member that was not run or crashed stays in the family with p = 1. `v1#1` (seed 1 alone) only sets the margin m. `lgbm_default` is context and has no verdict.
+- **Decision run.** Only the final run over the whole family (`compare_all.json`, `decision_run: true`, 2,000 resamples) gives the protocol verdicts. Per-stage runs use 200 resamples and are labelled provisional. Without `v1#1`, no margin and no non-inferiority verdict is given.
+- **Verdicts at 60 and 180 min**, with this precedence: not run > invalid (NaN) > worse > better > "CI above 0, not confirmed (folds won or Holm)" > non-inferior > no detectable difference. The LightGBM ladder is a separate field (upper CI of AP(lgbm_tuned) − AP(v1) below m). Shadow eligibility (better at 60 min, not worse at 180 min, simplest first) is computed. Proposing a shadow model stays Connor's decision.
+- **Bootstrap.** An exact fast implementation (`challenger.FastAPBootstrap`), equal to `evaluate.average_precision` on every resample. It uses its own random stream: distributionally the same as `day_bootstrap`, but not resample-for-resample identical.
+- **Negative-day subsample** weights divide by the realised sampling fraction k/n instead of the nominal 0.3.

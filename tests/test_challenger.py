@@ -2,6 +2,7 @@
 """Challenger harness: folds, the holdout guard, and the comparison on a
 made-up world (no real data, no cache written)."""
 import numpy as np
+import pandas as pd
 import pytest
 
 from squallnet import challenger, config, model
@@ -40,35 +41,77 @@ def test_compare_scores_every_held_out_row_once(tmp_path):
     fr = _frames()
     fast = lambda tr, va, s: model.fit(tr, va, model.ModelConfig(epochs=3, patience=2, pos_weight=1.0, seed=s),
                                        log=lambda *_: None)
-    r = challenger.compare(["v1b", "v1#1"], frames=fr, n_boot=20, log=lambda *_: None, cache=False,
-                           fit_fns={"v1": fast, "v1b": fast}, out_dir=tmp_path, tag="t")
+    # v1_pw1 is given the SAME fitting function as v1, so its forecasts are identical
+    r = challenger.compare(["v1_pw1", "v1#1"], frames=fr, n_boot=20, log=lambda *_: None,
+                           fit_fns={"v1": fast, "v1_pw1": fast}, out_dir=tmp_path, tag="t")
     h = r["horizons"]["60"]
     total = sum(sum(d["y_60"] * d["weight"]) for d in fr.values())
     assert h["onsets"] == pytest.approx(total)                       # all five winters, once each
     assert set(h["per_fold_ap"]) == set(challenger.DEV_WINTERS)
     m = h["pooled"]
-    assert {"v1", "v1b", "v1#1", "ssp", "hrrr_vis", "persistence"} <= set(m)
-    # same recipe and seed -> identical forecasts -> zero paired difference
-    assert m["v1b"]["minus_reference"] == pytest.approx(0.0, abs=1e-12)
-    assert m["v1b"]["minus_reference_ci95"][0] == pytest.approx(0.0, abs=1e-12)
-    assert r["decisions"]["verdict"]["v1b"] == "non-inferior (no detectable gain)"
-    assert r["decisions"]["seed_noise_from"] == "v1#1" and "v1#1" not in r["decisions"]["verdict"]
+    assert {"v1", "v1_pw1", "v1#1", "ssp", "hrrr_vis", "persistence"} <= set(m)
+    assert m["v1_pw1"]["minus_reference"] == pytest.approx(0.0, abs=1e-12)
+    assert m["v1_pw1"]["minus_reference_ci95"][0] == pytest.approx(0.0, abs=1e-12)
+    d = r["decisions"]
+    assert d["status"].startswith("PROVISIONAL") and d["margin_m"] is not None
+    v = d["by_horizon"]["60"]["verdict"]
+    assert v["v1_pw1"] == "non-inferior (no detectable gain)"
+    assert v["lgbm_tuned"] == "not run or crashed" and set(v) == set(challenger.PROTOCOL_FAMILY)
     assert (tmp_path / "compare_t.json").exists()
+    assert not challenger.CACHE.exists() or not any(challenger.CACHE.glob("v1_pw1_*"))   # tests never cache
 
 
-def test_decide_applies_margin_holm_and_folds():
-    def row(d, lo, hi, p, won):
-        return {"minus_reference": d, "minus_reference_ci95": (lo, hi), "p_one_sided_better": p, "folds_won": won}
-    res = {"reference": "v1", "candidates": ["v1", "v1#1", "a", "b", "c", "d"],
-           "horizons": {"60": {"pooled": {"v1": {}, "v1#1": row(-0.008, -0.02, 0.01, 0.8, 2),
-                                          "a": row(0.02, 0.005, 0.04, 0.001, 4),    # better
-                                          "b": row(0.02, 0.005, 0.04, 0.001, 2),    # CI ok, too few folds won
-                                          "c": row(-0.03, -0.05, -0.01, 1.0, 0),    # worse
-                                          "d": row(0.0, -0.006, 0.006, 0.5, 3)}}}}  # inside margin 0.008
-    v = challenger.decide(res)
-    assert v["margin_m"] == pytest.approx(0.008)
-    assert v["verdict"] == {"a": "better than reference", "b": "non-inferior (no detectable gain)",
-                            "c": "worse", "d": "non-inferior (no detectable gain)"}
+def _row(d, lo, hi, p, won):
+    return {"minus_reference": d, "minus_reference_ci95": (lo, hi), "p_one_sided_better": p, "folds_won": won}
+
+
+def test_decide_uses_the_fixed_family_margin_and_precedence():
+    t60 = {"v1": {}, "v1#1": _row(-0.008, -0.02, 0.01, 0.8, 2),
+           "v1@2": _row(0.02, 0.005, 0.04, 0.0005, 4),        # better (smallest p, passes Holm 0.05/6)
+           "lgbm_tuned": _row(0.02, 0.005, 0.04, 0.0005, 2),  # CI above 0 but only 2 folds won
+           "lgbm_mono": _row(-0.03, -0.05, -0.01, 1.0, 0),     # worse
+           "v1_pw1": _row(0.0, -0.006, 0.006, 0.5, 3),          # inside margin 0.008
+           "v1_negbag5": _row(np.nan, np.nan, np.nan, np.nan, 0)}
+    t180 = dict(t60, **{"v1@2": _row(-0.02, -0.04, -0.001, 1.0, 1)})   # v1@2 worse at 180
+    res = {"reference": "v1", "decision_run": True, "candidates": list(t60),
+           "horizons": {"60": {"pooled": t60}, "180": {"pooled": t180}}}
+    d = challenger.decide(res)
+    assert d["margin_m"] == pytest.approx(0.008) and d["status"] == "DECISION RUN"
+    v = d["by_horizon"]["60"]["verdict"]
+    assert v == {"v1@2": "better than reference",
+                 "lgbm_tuned": "CI above 0, not confirmed (folds won or Holm)",
+                 "lgbm_mono": "worse", "v1_pw1": "non-inferior (no detectable gain)",
+                 "v1_negbag5": "invalid (NaN)", "v1@5": "not run or crashed"}
+    assert d["ladder_v1_noninferior_to_lgbm_tuned"] is False        # (lgbm_tuned - v1) upper CI 0.04 > m
+    assert d["shadow_eligible"] == [] and d["shadow_proposal"] is None   # v1@2 is worse at 180
+    # Holm step-down over all six: lgbm_tuned (p 0.001) passes 0.05/6, then v1@2 needs p <= 0.05/5
+    t60b = dict(t60, **{"v1@2": _row(0.02, 0.005, 0.04, 0.006, 4)})   # p = 0.012 > 0.01
+    res_b = {"reference": "v1", "candidates": list(t60b), "horizons": {"60": {"pooled": t60b}}}
+    assert challenger.decide(res_b)["by_horizon"]["60"]["verdict"]["v1@2"].startswith("CI above 0")
+    # without v1#1 there is no margin and no non-inferiority verdict
+    t60c = {k: r for k, r in t60.items() if k != "v1#1"}
+    d_c = challenger.decide({"reference": "v1", "candidates": list(t60c), "horizons": {"60": {"pooled": t60c}}})
+    assert d_c["margin_m"] is None and d_c["by_horizon"]["60"]["verdict"]["v1_pw1"] == "no detectable difference"
+
+
+def test_cache_is_keyed_on_recipe_and_checked_against_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(challenger, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(challenger, "CFG_OVERRIDES", {"epochs": 2, "patience": 1})
+    fr = _frames(1200)
+    a = challenger.oof_predictions("v1", fr, (0,), log=lambda *_: None)
+    assert len(list((tmp_path / "cache").glob("v1_*.parquet"))) == 5
+    b = challenger.oof_predictions("v1", fr, (0,), log=lambda *_: (_ for _ in ()).throw(AssertionError("refit")))
+    assert np.allclose(a["raw_p60"], b["raw_p60"])                        # served from cache, no refit
+    monkeypatch.setattr(challenger, "CFG_OVERRIDES", {"epochs": 3, "patience": 1})
+    fold = challenger.fold_plan(sorted(fr))[0]
+    p1 = challenger._cache_path("v1", fold, 0, fr, challenger.CANDIDATES["v1"])
+    assert not p1.exists()                                                # changed recipe -> new key
+    shuffled = {w: d.sample(frac=1.0, random_state=1).reset_index(drop=True) for w, d in fr.items()}
+    p2 = challenger._cache_path("v1", fold, 0, shuffled, challenger.CANDIDATES["v1"])
+    assert p2 != p1                                                       # different frame -> new key
+    z = pd.read_parquet(next((tmp_path / "cache").glob("v1_*.parquet")))
+    with pytest.raises(RuntimeError):
+        challenger._check_rows(z[z["part"] == "test"].reset_index(drop=True), shuffled[2020], "test")
 
 
 def test_negative_day_subsample_keeps_events_and_total_weight():
