@@ -98,7 +98,40 @@ At 60 min, thresholds are set on the other four winters (max CSI) and pooled:
 - **Steadier between winters.** v1's per-winter AP at 60 min ranges 0.039–0.068 (sd 0.011). Tuned LightGBM ranges 0.031–0.093 (sd 0.027), and monotone LightGBM 0.022–0.085 (sd 0.028). LightGBM's higher pooled AP comes from two strong winters (2021–22 and 2023–24). At 60 min, v1 beats it in three of five winters (2020–21, 2022–23, 2024–25). At 180 min, it wins only 2020–21.
 - **Lead time:** at 180 min, about a third of onsets are flagged at the transferred threshold by every model (v1 0.32, tuned LightGBM 0.31, monotone 0.34), with a median lead of about 1 h. The SSP flags 26 % with a median lead of 2 h, but at 4× the false alarms.
 
-## 5. Fixes registered (protocol sections 7–8) and their status
+## 5. Results of the section 8 checks (cached predictions, no refits)
+
+`results/diagnostics/calibration_blend.json`, script `D:\claude\scratch\run_calibration_blend.py` (code `9ebc752`).
+
+**Calibration of v1.** Each calibrator is fitted on each fold's validation winter.
+
+| Calibrator | AP 60 | AP 180 | Log loss 60 | Log loss 180 | Brier skill 60 | Brier skill 180 | observed / forecast when forecast ≥ 0.1 (60 / 180) |
+|---|---|---|---|---|---|---|---|
+| (a) Platt on logit p (current) | 0.0381 | 0.0382 | 0.000475 | 0.001498 | +0.011 | **−0.011** | 0.60 / 0.37 |
+| (b) same, no running maximum | 0.0381 | 0.0382 | 0.000475 | 0.001498 | +0.011 | −0.011 | 0.60 / 0.37 |
+| (c) Platt on log cumulative hazard | **0.0390** | 0.0378 | 0.000472 | 0.001452 | +0.019 | **+0.017** | 0.76 / 0.57 |
+| (d) beta calibration | 0.0344 | 0.0354 | 0.000472 | 0.001447 | +0.018 | +0.019 | 1.63 / 0.94 |
+
+- **The running maximum is not the problem:** (b) is identical to (a).
+- **Both (c) and (d) pass the registered rule.** Log loss falls at 60 and 180 min, and AP at 60 min falls by less than the margin m = 0.005.
+  - (c) turns v1's 180-min Brier skill from −0.011 to +0.017 and keeps the ranking: the map is strictly increasing, and AP at 60 min even rises slightly because the folds combine better.
+  - (d) fits the overall level slightly better, but lowers AP (0.038 → 0.034). Its map can bend non-monotonically, so it changes the ranking. It also now *under*-forecasts the top bin at 60 min (1.63).
+- **Recommendation:** (c), the calibration that matches a hazard model's own form. The rule did not say how to choose between two passing variants. This choice rests on keeping the ranking, the same reason Platt replaced isotonic in the 2026-11-27 audit.
+- **Limits:** this affects only a later shadow model. The frozen model's calibrator stays as it is (protocol section 8). Even with (c), forecasts ≥ 0.1 verify at 0.57–0.76 of their stated value, so the top tail is still somewhat overconfident.
+- For tuned LightGBM the calibrators make little difference (Brier skill 0.025 for all four at 180 min). Its probabilities were not saturated in the first place.
+
+**Blend of v1 and monotone LightGBM** (equal weights, nothing tuned; 2,000 day resamples):
+
+| | AP v1 | AP blend | blend − v1 (95 % CI) | folds won | Brier skill | per-winter AP |
+|---|---|---|---|---|---|---|
+| 60 min | 0.0381 | 0.0423 | +0.004 (−0.003 to +0.012) | 3 / 5 | +0.022 | 0.065 / 0.080 / 0.036 / 0.053 / 0.053 |
+| 180 min | 0.0382 | 0.0472 | **+0.009 (+0.002 to +0.018)** | 4 / 5 | +0.018 | 0.040 / 0.077 / 0.036 / 0.059 / 0.048 |
+
+- **60 min (primary):** non-inferior to v1 (lower bound −0.003 > −m), with no detectable gain.
+- **180 min:** better than v1 (CI above 0 and 4 of 5 folds).
+- Under protocol section 4 a shadow model must be better at 60 min, so the blend is **not** shadow-eligible.
+- It does combine the two strengths. Its worst winter (0.036) is close to v1's and above both LightGBMs', and its mean is higher than either member's.
+
+## 6. Fixes registered (protocol sections 7–8) and their status
 
 | Failure | Fix | Status |
 |---|---|---|
@@ -107,5 +140,5 @@ At 60 min, thresholds are set on the other four winters (max CSI) and pooled:
 | pos_weight 1 | `v2_pw1_fix`, `v2_pw1_wd` | Fitting (round 2) |
 | Horizon saturation | `v2_seg`, `v2_full` | Fitting (round 2) |
 | Start-bias | `v2_prior` | Fitting (round 2) |
-| Top-tail overconfidence at 180 min | Calibrator variants (section 8) | Computing from cached predictions |
-| Winter-to-winter volatility of LightGBM | Equal blend of v1 and monotone LightGBM (section 8) | Computing from cached predictions |
+| Top-tail overconfidence at 180 min | Calibrator variants (section 8) | **Fixed for a future shadow model:** log-cumulative-hazard Platt gives Brier skill +0.017 at 180 min (was −0.011) with the ranking kept |
+| Winter-to-winter volatility of LightGBM | Equal blend of v1 and monotone LightGBM (section 8) | Better than v1 at 180 min, non-inferior at 60 min; not shadow-eligible under the 60-min rule |
