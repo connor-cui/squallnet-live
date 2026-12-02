@@ -211,6 +211,7 @@ def _v2(**opts):
 ROUND2 = {
     "v2_prior": dict(prior_init=True),                                        # starting bias only
     "v2_pw1_fix": dict(prior_init=True, pos_weight=1.0, stop_on="ap"),        # repair of v1_pw1
+    "v2_pw1_wd": dict(prior_init=True, pos_weight=1.0, stop_on="ap", weight_decay=5e-6),  # + loss-scale fix
     "v2_seg": dict(prior_init=True, seg_scale=True),                          # horizon structure
     "v2_full": dict(prior_init=True, seg_scale=True, stop_on="ap"),           # all three
 }
