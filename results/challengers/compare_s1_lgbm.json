@@ -1,0 +1,545 @@
+{
+  "run_utc": "2026-12-02T08:05:43+00:00",
+  "protocol": "results/challengers/protocol.md",
+  "decision_run": false,
+  "winters": [
+    2020,
+    2021,
+    2022,
+    2023,
+    2024
+  ],
+  "folds": [
+    {
+      "test": 2020,
+      "valid": 2021,
+      "train": [
+        2022,
+        2023,
+        2024
+      ]
+    },
+    {
+      "test": 2021,
+      "valid": 2022,
+      "train": [
+        2020,
+        2023,
+        2024
+      ]
+    },
+    {
+      "test": 2022,
+      "valid": 2023,
+      "train": [
+        2020,
+        2021,
+        2024
+      ]
+    },
+    {
+      "test": 2023,
+      "valid": 2024,
+      "train": [
+        2020,
+        2021,
+        2022
+      ]
+    },
+    {
+      "test": 2024,
+      "valid": 2023,
+      "train": [
+        2020,
+        2021,
+        2022
+      ]
+    }
+  ],
+  "seeds": [
+    0
+  ],
+  "reference": "v1",
+  "candidates": [
+    "v1",
+    "lgbm_default",
+    "lgbm_tuned",
+    "lgbm_mono"
+  ],
+  "n_boot": 200,
+  "horizons": {
+    "60": {
+      "rows": 1192123,
+      "onsets": 200.0,
+      "event_rate": 7.260791670713284e-05,
+      "per_fold_ap": {
+        "2020": {
+          "onsets": 18.0,
+          "v1": 0.06829622688720287,
+          "lgbm_default": 0.0052625542892824435,
+          "lgbm_tuned": 0.04473816355961833,
+          "lgbm_mono": 0.04723603654339326,
+          "ssp": 0.02130144473579482,
+          "hrrr_vis": 0.0001347675015313678,
+          "hrrr_vis_n10": 0.00015646339198466892,
+          "hrrr_vis_n25": 0.00013163738647148926,
+          "persistence": 4.838305674251991e-05
+        },
+        "2021": {
+          "onsets": 61.0,
+          "v1": 0.059796676121389995,
+          "lgbm_default": 0.041293078747913554,
+          "lgbm_tuned": 0.09343147636913063,
+          "lgbm_mono": 0.08513926055782042,
+          "ssp": 0.009358963421631372,
+          "hrrr_vis": 0.00017208806868203557,
+          "hrrr_vis_n10": 0.00024925466217738267,
+          "hrrr_vis_n25": 0.00031905511200568175,
+          "persistence": 0.00013298236496371774
+        },
+        "2022": {
+          "onsets": 35.0,
+          "v1": 0.03936894816832934,
+          "lgbm_default": 0.004650005349634861,
+          "lgbm_tuned": 0.031231681632280402,
+          "lgbm_mono": 0.027375668318089887,
+          "ssp": 0.004061474656616275,
+          "hrrr_vis": 0.00012034979329448488,
+          "hrrr_vis_n10": 0.00012632578997119674,
+          "hrrr_vis_n25": 0.0001335045522371788,
+          "persistence": 7.030654125453651e-05
+        },
+        "2023": {
+          "onsets": 41.0,
+          "v1": 0.04868822464986003,
+          "lgbm_default": 0.010281449237059875,
+          "lgbm_tuned": 0.07928906197460439,
+          "lgbm_mono": 0.0730086863087682,
+          "ssp": 0.006660794781602465,
+          "hrrr_vis": 7.899701254328007e-05,
+          "hrrr_vis_n10": 0.00011746143289939055,
+          "hrrr_vis_n25": 0.00015413593593803965,
+          "persistence": 0.00010796013696692095
+        },
+        "2024": {
+          "onsets": 45.0,
+          "v1": 0.052129439953459554,
+          "lgbm_default": 0.005021672800375167,
+          "lgbm_tuned": 0.041975146998314,
+          "lgbm_mono": 0.022082873845617506,
+          "ssp": 0.005098444318258926,
+          "hrrr_vis": 0.0001265933965792925,
+          "hrrr_vis_n10": 0.000199876088836751,
+          "hrrr_vis_n25": 0.000246049644166041,
+          "persistence": 8.256230280559164e-05
+        }
+      },
+      "pooled": {
+        "v1": {
+          "ap": 0.038051625573036416,
+          "ap_ci95": [
+            0.018198250731691127,
+            0.06411817586041464
+          ],
+          "lift_over_event_rate": 524.0699265139267,
+          "brier_calibrated": 7.180896023828373e-05
+        },
+        "lgbm_default": {
+          "ap": 0.006494247237355732,
+          "ap_ci95": [
+            0.00247985495541316,
+            0.01622151293330826
+          ],
+          "lift_over_event_rate": 89.4426879585398,
+          "minus_reference": -0.03155737833568068,
+          "minus_reference_ci95": [
+            -0.05522654168442533,
+            -0.01488620001754717
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0,
+          "brier_calibrated": 7.357547713392697e-05
+        },
+        "lgbm_tuned": {
+          "ap": 0.04219419902916592,
+          "ap_ci95": [
+            0.01736793993815337,
+            0.0716393198342451
+          ],
+          "lift_over_event_rate": 581.1239454694457,
+          "minus_reference": 0.004142573456129506,
+          "minus_reference_ci95": [
+            -0.012164444866975068,
+            0.017541701493656296
+          ],
+          "p_one_sided_better": 0.31,
+          "folds_won": 2,
+          "brier_calibrated": 7.106965344287722e-05
+        },
+        "lgbm_mono": {
+          "ap": 0.041090144012060556,
+          "ap_ci95": [
+            0.014087984570674218,
+            0.07090800942774395
+          ],
+          "lift_over_event_rate": 565.9182342030198,
+          "minus_reference": 0.0030385184390241404,
+          "minus_reference_ci95": [
+            -0.01696248269161265,
+            0.015684925150019298
+          ],
+          "p_one_sided_better": 0.4,
+          "folds_won": 2,
+          "brier_calibrated": 7.110562954966646e-05
+        },
+        "ssp": {
+          "ap": 0.006027652073107871,
+          "ap_ci95": [
+            0.0035937632775330615,
+            0.009454304463664031
+          ],
+          "lift_over_event_rate": 83.01645807330715,
+          "minus_reference": -0.03202397349992855,
+          "minus_reference_ci95": [
+            -0.05564298852847723,
+            -0.014298596785356754
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis": {
+          "ap": 0.00011373785139083252,
+          "ap_ci95": [
+            7.550248884582043e-05,
+            0.00016660076393554984
+          ],
+          "lift_over_event_rate": 1.5664662553203261,
+          "minus_reference": -0.03793788772164558,
+          "minus_reference_ci95": [
+            -0.06397129588415182,
+            -0.01811659652987141
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis_n10": {
+          "ap": 0.0001615548488545284,
+          "ap_ci95": [
+            0.00011628437850839932,
+            0.00023180416226873882
+          ],
+          "lift_over_event_rate": 2.225030770489764,
+          "minus_reference": -0.037890070724181886,
+          "minus_reference_ci95": [
+            -0.06393637892351628,
+            -0.01807737397203725
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis_n25": {
+          "ap": 0.00019372657701969187,
+          "ap_ci95": [
+            0.00013376922508297607,
+            0.00026753496575976935
+          ],
+          "lift_over_event_rate": 2.6681192052527325,
+          "minus_reference": -0.03785789899601672,
+          "minus_reference_ci95": [
+            -0.06390565442966663,
+            -0.018062670679461146
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "persistence": {
+          "ap": 8.164908468247942e-05,
+          "ap_ci95": [
+            5.983253379661928e-05,
+            0.00011052574399623744
+          ],
+          "lift_over_event_rate": 1.1245204157532094,
+          "minus_reference": -0.037969976488353936,
+          "minus_reference_ci95": [
+            -0.06400979872176993,
+            -0.01813635992374049
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        }
+      },
+      "ssp_zero_share_of_onsets": 0.155
+    },
+    "180": {
+      "rows": 1192123,
+      "onsets": 662.0,
+      "event_rate": 0.0002403322043006097,
+      "per_fold_ap": {
+        "2020": {
+          "onsets": 54.0,
+          "v1": 0.046753230015506304,
+          "lgbm_default": 0.015626108248413585,
+          "lgbm_tuned": 0.025510120884646503,
+          "lgbm_mono": 0.025936165439929187,
+          "ssp": 0.024788638146513817,
+          "hrrr_vis": 0.00025790102511204097,
+          "hrrr_vis_n10": 0.0003172607385847152,
+          "hrrr_vis_n25": 0.00035142190486952716,
+          "persistence": 0.00016020192514506107
+        },
+        "2021": {
+          "onsets": 200.0,
+          "v1": 0.0542703214006314,
+          "lgbm_default": 0.05103769086523959,
+          "lgbm_tuned": 0.09185078057404346,
+          "lgbm_mono": 0.09486683853693609,
+          "ssp": 0.018661265038569946,
+          "hrrr_vis": 0.0006820337566825872,
+          "hrrr_vis_n10": 0.0008372823691971514,
+          "hrrr_vis_n25": 0.0009531854283519228,
+          "persistence": 0.0004601736373933492
+        },
+        "2022": {
+          "onsets": 120.0,
+          "v1": 0.034097804683824014,
+          "lgbm_default": 0.014307286222848294,
+          "lgbm_tuned": 0.04327082024877634,
+          "lgbm_mono": 0.03639248805866056,
+          "ssp": 0.011986838513681767,
+          "hrrr_vis": 0.00042586451457903024,
+          "hrrr_vis_n10": 0.0005042047148493853,
+          "hrrr_vis_n25": 0.0004632190519758967,
+          "persistence": 0.00022674639057064126
+        },
+        "2023": {
+          "onsets": 135.0,
+          "v1": 0.04984634075129081,
+          "lgbm_default": 0.03181098987546962,
+          "lgbm_tuned": 0.07354786272938925,
+          "lgbm_mono": 0.07239674443814294,
+          "ssp": 0.024204636870318697,
+          "hrrr_vis": 0.000323856266939815,
+          "hrrr_vis_n10": 0.00045694617795663257,
+          "hrrr_vis_n25": 0.0004933367100801497,
+          "persistence": 0.0002968080287846016
+        },
+        "2024": {
+          "onsets": 153.0,
+          "v1": 0.04156760984832209,
+          "lgbm_default": 0.012867152124220028,
+          "lgbm_tuned": 0.045298595559095864,
+          "lgbm_mono": 0.043409650780647596,
+          "ssp": 0.015611423900444071,
+          "hrrr_vis": 0.00046718634386344246,
+          "hrrr_vis_n10": 0.0007323923985205124,
+          "hrrr_vis_n25": 0.0007607609474220701,
+          "persistence": 0.00033778398174759113
+        }
+      },
+      "pooled": {
+        "v1": {
+          "ap": 0.03824779261823724,
+          "ap_ci95": [
+            0.023763834168164123,
+            0.05438963430714931
+          ],
+          "lift_over_event_rate": 159.14551580609879,
+          "brier_calibrated": 0.0002428963909261105
+        },
+        "lgbm_default": {
+          "ap": 0.018583240476012224,
+          "ap_ci95": [
+            0.01192224603323443,
+            0.028846114366668268
+          ],
+          "lift_over_event_rate": 77.32313915270439,
+          "minus_reference": -0.01966455214222502,
+          "minus_reference_ci95": [
+            -0.030215773964599502,
+            -0.009412575838012895
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0,
+          "brier_calibrated": 0.0002605876705778595
+        },
+        "lgbm_tuned": {
+          "ap": 0.052955901680223294,
+          "ap_ci95": [
+            0.02685070915001194,
+            0.08078775883661643
+          ],
+          "lift_over_event_rate": 220.34459274540492,
+          "minus_reference": 0.014708109061986052,
+          "minus_reference_ci95": [
+            -0.0004027974879930194,
+            0.031133494646399522
+          ],
+          "p_one_sided_better": 0.03,
+          "folds_won": 4,
+          "brier_calibrated": 0.0002343488640596867
+        },
+        "lgbm_mono": {
+          "ap": 0.05050153087082613,
+          "ap_ci95": [
+            0.02574207437691857,
+            0.08018915926941063
+          ],
+          "lift_over_event_rate": 210.13218356562135,
+          "minus_reference": 0.012253738252588887,
+          "minus_reference_ci95": [
+            -0.003331256150257113,
+            0.030476500536988575
+          ],
+          "p_one_sided_better": 0.065,
+          "folds_won": 4,
+          "brier_calibrated": 0.000234522051171738
+        },
+        "ssp": {
+          "ap": 0.016746262808811297,
+          "ap_ci95": [
+            0.01034966793525263,
+            0.025889947280032174
+          ],
+          "lift_over_event_rate": 69.67964554540065,
+          "minus_reference": -0.021501529809425945,
+          "minus_reference_ci95": [
+            -0.031421960229186356,
+            -0.010609983976609397
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis": {
+          "ap": 0.0004307428478996514,
+          "ap_ci95": [
+            0.000320849683312087,
+            0.0005962130331974451
+          ],
+          "lift_over_event_rate": 1.7922810184892006,
+          "minus_reference": -0.03781704977033759,
+          "minus_reference_ci95": [
+            -0.053872260659273814,
+            -0.02345577174146422
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis_n10": {
+          "ap": 0.0005791314240252152,
+          "ap_ci95": [
+            0.000424913249508233,
+            0.0007975255768840766
+          ],
+          "lift_over_event_rate": 2.40971211374083,
+          "minus_reference": -0.03766866119421203,
+          "minus_reference_ci95": [
+            -0.053738865250942326,
+            -0.023336497844298233
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "hrrr_vis_n25": {
+          "ap": 0.0006090686536095991,
+          "ap_ci95": [
+            0.00044018556350009793,
+            0.000846061508862536
+          ],
+          "lift_over_event_rate": 2.534278147957943,
+          "minus_reference": -0.03763872396462764,
+          "minus_reference_ci95": [
+            -0.053699201211600725,
+            -0.02330268340008579
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        },
+        "persistence": {
+          "ap": 0.0002968726126625899,
+          "ap_ci95": [
+            0.0002205224263645407,
+            0.0004125004117872331
+          ],
+          "lift_over_event_rate": 1.2352593924169186,
+          "minus_reference": -0.03795092000557465,
+          "minus_reference_ci95": [
+            -0.054050929771643955,
+            -0.023523196751515568
+          ],
+          "p_one_sided_better": 1.0,
+          "folds_won": 0
+        }
+      },
+      "ssp_zero_share_of_onsets": 0.12537764350453173
+    }
+  },
+  "decisions": {
+    "status": "PROVISIONAL (not the protocol decision run; family incomplete)",
+    "margin_m": null,
+    "margin_rule": "no seed-noise margin (v1#1 missing or NaN): non-inferiority not assessed",
+    "family": [
+      "v1@2",
+      "lgbm_tuned",
+      "lgbm_mono",
+      "v1_pw1",
+      "v1_negbag5",
+      "v1@5"
+    ],
+    "by_horizon": {
+      "60": {
+        "holm_p": {
+          "v1@2": 1.0,
+          "lgbm_tuned": 0.62,
+          "lgbm_mono": 0.8,
+          "v1_pw1": 1.0,
+          "v1_negbag5": 1.0,
+          "v1@5": 1.0
+        },
+        "holm_pass": {
+          "lgbm_tuned": false,
+          "lgbm_mono": false,
+          "v1@2": false,
+          "v1_pw1": false,
+          "v1_negbag5": false,
+          "v1@5": false
+        },
+        "verdict": {
+          "v1@2": "not run or crashed",
+          "lgbm_tuned": "no detectable difference",
+          "lgbm_mono": "no detectable difference",
+          "v1_pw1": "not run or crashed",
+          "v1_negbag5": "not run or crashed",
+          "v1@5": "not run or crashed"
+        }
+      },
+      "180": {
+        "holm_p": {
+          "v1@2": 1.0,
+          "lgbm_tuned": 0.06,
+          "lgbm_mono": 0.13,
+          "v1_pw1": 1.0,
+          "v1_negbag5": 1.0,
+          "v1@5": 1.0
+        },
+        "holm_pass": {
+          "lgbm_tuned": false,
+          "lgbm_mono": false,
+          "v1@2": false,
+          "v1_pw1": false,
+          "v1_negbag5": false,
+          "v1@5": false
+        },
+        "verdict": {
+          "v1@2": "not run or crashed",
+          "lgbm_tuned": "no detectable difference",
+          "lgbm_mono": "no detectable difference",
+          "v1_pw1": "not run or crashed",
+          "v1_negbag5": "not run or crashed",
+          "v1@5": "not run or crashed"
+        }
+      }
+    },
+    "shadow_eligible": [],
+    "shadow_proposal": null
+  }
+}
