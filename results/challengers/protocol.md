@@ -80,3 +80,20 @@ AI-assisted (Claude), 2026-12-02, see `ai_log.md`. Connor asked to diagnose the 
 - **Diagnostics for every candidate:** the panel in `src/squallnet/diagnostics.py` (`results/diagnostics/`), computed in the same way for round 1 and round 2.
 - **Threshold transfer** (the G2 failure) is an evaluation problem, not a model one. The panel reports CSI and SEDI on each winter at thresholds set on the other four winters (max CSI, and frequency bias 1, 3 and 5). No threshold rule is chosen for the frozen model; its rules stay those of `results/stage2_revision_protocol.md`.
 - **Shadow model:** a round-2 candidate that is "better than v1" can only be proposed for the live season through its own pre-registration, which is Connor's decision.
+
+## 8. Calibration variants and a blend (registered 2026-12-02, before they were computed)
+
+AI-assisted (Claude), 2026-12-02, see `ai_log.md`. The diagnostic panel (`results/diagnostics/panel_dev.json`) found the following:
+- v1's ranking holds at 180 min, but its top forecasts are overconfident there. Forecasts of 0.3–1 (mean 0.58) verify at 0.18, and Brier skill is −0.011 although the calibration slope is 1.02.
+- v1 varies less between winters than tuned LightGBM (per-winter AP sd 0.011 vs 0.027 at 60 min).
+
+Both can be checked from the cached round-1 predictions, with no new fits.
+
+- **Calibrators.** Each is fitted on each fold's validation winter and applied to its test winter, for v1 and `lgbm_tuned`:
+  - (a) Platt on logit p with the running maximum across horizons (current);
+  - (b) the same without the running maximum;
+  - (c) Platt on the log cumulative hazard, log(−log(1 − p)) (complementary log-log link, natural for a hazard model);
+  - (d) beta calibration (Kull et al. 2017: logistic on ln p and −ln(1 − p), 3 parameters).
+
+  Reported per calibrator: pooled Brier skill, CORP miscalibration, log-loss skill, observed/forecast ratio for forecasts ≥ 0.1, and pooled AP at 60 and 180 min. **Rule:** a variant is preferred over (a) if it lowers pooled log loss at both 60 and 180 min for v1, and pooled AP at 60 min does not fall by more than the seed-noise margin m. The frozen model's calibrator is not changed. A preferred variant would apply only to a later shadow model.
+- **Blend.** `blend_v1_lgbm_mono` is the equal-weight mean of the two calibrated (a) probabilities in each fold. No weight is tuned. It is chosen to keep monotone physics directions in both members. It is evaluated like a section 3 candidate against v1 (paired AP at 60 and 180 min, 2,000 day resamples, folds won). It forms its own one-member family, so there is no Holm correction.
