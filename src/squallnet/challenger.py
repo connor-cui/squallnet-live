@@ -190,6 +190,34 @@ def _lgbm_mono(train, valid, seed):
     return TunedGBM(seed=seed, monotone=True).fit(train, valid)
 
 
+# ---------- round 2: fixes from the 2026-12-02 diagnostics -------------------
+# AI-assisted (Claude), 2026-12-02, see ai_log.md and results/challengers/protocol.md
+# section 7 (registered before any of these was fitted). model_v2.py is hashed
+# into their cache key (_extra_code); the round-1 keys are unchanged.
+def _cfg2(**kw):
+    from .model_v2 import ModelConfigV2
+    return replace(ModelConfigV2(**kw), **CFG_OVERRIDES)
+
+
+def _v2(**opts):
+    def fit_fn(train, valid, seed):
+        from .model_v2 import fit_v2
+        return fit_v2(train, valid, _cfg2(seed=seed, **opts), log=lambda *_: None)
+    fit_fn._extra_code = ("model_v2.py",)
+    fit_fn._opts = dict(opts)
+    return fit_fn
+
+
+ROUND2 = {
+    "v2_prior": dict(prior_init=True),                                        # starting bias only
+    "v2_pw1_fix": dict(prior_init=True, pos_weight=1.0, stop_on="ap"),        # repair of v1_pw1
+    "v2_seg": dict(prior_init=True, seg_scale=True),                          # horizon structure
+    "v2_full": dict(prior_init=True, seg_scale=True, stop_on="ap"),           # all three
+}
+for _n, _o in ROUND2.items():
+    CANDIDATES[_n] = _v2(**_o)
+
+
 # ---------- running ---------------------------------------------------------
 def load_frames(winters=DEV_WINTERS) -> dict:
     from .pipeline import features_path
@@ -215,6 +243,12 @@ def _recipe_sha(fit_fn) -> str:
     for f in RECIPE_CODE:
         h.update((here / f).read_bytes().replace(b"\r\n", b"\n"))
     h.update(json.dumps(CFG_OVERRIDES, sort_keys=True, default=str).encode())
+    # round-2 candidates: their options and extra module (absent for round 1, so its keys are unchanged)
+    if getattr(fit_fn, "_extra_code", None):
+        h.update(inspect.getsource(_cfg2).encode())
+        h.update(json.dumps(fit_fn._opts, sort_keys=True).encode())
+        for f in fit_fn._extra_code:
+            h.update((here / f).read_bytes().replace(b"\r\n", b"\n"))
     return h.hexdigest()
 
 

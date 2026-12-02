@@ -39,6 +39,7 @@ def test_holdout_and_live_are_refused():
 
 def test_compare_scores_every_held_out_row_once(tmp_path):
     fr = _frames()
+    before = set(challenger.CACHE.glob("*")) if challenger.CACHE.exists() else set()
     fast = lambda tr, va, s: model.fit(tr, va, model.ModelConfig(epochs=3, patience=2, pos_weight=1.0, seed=s),
                                        log=lambda *_: None)
     # v1_pw1 is given the SAME fitting function as v1, so its forecasts are identical
@@ -58,7 +59,8 @@ def test_compare_scores_every_held_out_row_once(tmp_path):
     assert v["v1_pw1"] == "non-inferior (no detectable gain)"
     assert v["lgbm_tuned"] == "not run or crashed" and set(v) == set(challenger.PROTOCOL_FAMILY)
     assert (tmp_path / "compare_t.json").exists()
-    assert not challenger.CACHE.exists() or not any(challenger.CACHE.glob("v1_pw1_*"))   # tests never cache
+    after = set(challenger.CACHE.glob("*")) if challenger.CACHE.exists() else set()
+    assert after == before                                           # tests never write to the cache
 
 
 def _row(d, lo, hi, p, won):

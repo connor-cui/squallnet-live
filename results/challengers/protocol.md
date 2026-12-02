@@ -59,3 +59,23 @@ An independent AI audit of commit `2385a7c` found no leakage, but found that the
 - **Verdicts at 60 and 180 min**, with this precedence: not run > invalid (NaN) > worse > better > "CI above 0, not confirmed (folds won or Holm)" > non-inferior > no detectable difference. The LightGBM ladder is a separate field (upper CI of AP(lgbm_tuned) − AP(v1) below m). Shadow eligibility (better at 60 min, not worse at 180 min, simplest first) is computed. Proposing a shadow model stays Connor's decision.
 - **Bootstrap.** An exact fast implementation (`challenger.FastAPBootstrap`), equal to `evaluate.average_precision` on every resample. It uses its own random stream: distributionally the same as `day_bootstrap`, but not resample-for-resample identical.
 - **Negative-day subsample** weights divide by the realised sampling fraction k/n instead of the nominal 0.3.
+
+## 7. Round 2: fixes for the failures (registered 2026-12-02, before any round-2 fit)
+
+AI-assisted (Claude), 2026-12-02, see `ai_log.md`. Connor asked to diagnose the methods that failed and fix them. This section is written after the provisional round-1 stages (s0–s3) were seen and before any round-2 candidate is fitted. Round 2 is therefore a second exploratory round. It never replaces round 1's results or the frozen model.
+
+**Changes to the plan above.** `v1@5` was stopped after 3 of its 15 extra fits. Another project's jobs started sharing the CPU at 06:43, and single fits went from about 7 to 80–120 minutes. Section 3 allowed this ("run only if time allows"). Its fits are kept in the cache. In the round-1 decision run, `v1@5` counts as "not run" with p = 1, as section 6 says.
+
+**Diagnosed failures and the fix for each** (`src/squallnet/model_v2.py`; `model.py` and the frozen model are unchanged):
+
+| Candidate | Change from v1 | Failure it addresses | Falsifiable check (development winters, leave-one-winter-out) |
+|---|---|---|---|
+| `v2_prior` | Network bias starts at the training onset rate (log hazard ≈ −9.6 per hour, computed per fold) instead of −4 | Training starts about 270× too high and spends its early epochs pushing everything down | Non-inferior to v1 at 60 min (margin m). If not, the start is not the problem |
+| `v2_pw1_fix` | `v2_prior` + pos_weight 1 + early stopping on validation AP | `v1_pw1` ranked far worse (AP 0.014 vs 0.038). Hypothesis: optimization starvation, not a need for weighting | Better than `v1_pw1` **and** non-inferior to v1 at 60 min. If it stays far below v1, the weighting itself is needed |
+| `v2_seg` | `v2_prior` + one positive scale per horizon segment on the ingredient sum | v1 gains nothing from 60 to 180 min, because every horizon uses the same ingredient score | AP at 180 min better than v1 **and** Spearman(p60, p180) lower than v1's (the mechanism). Physical directions are kept |
+| `v2_full` | `v2_prior` + `seg_scale` + AP early stopping | All three together | The same rules as section 4 against v1 |
+
+- **Rules:** as in sections 2, 4 and 6. Reference v1 (seed 0). Margin m from experiment 0. Pooled AP at 60 min is primary and at 180 min key secondary, with 2,000 day resamples. The Holm family for round 2 is these four candidates, separate from round 1's.
+- **Diagnostics for every candidate:** the panel in `src/squallnet/diagnostics.py` (`results/diagnostics/`), computed in the same way for round 1 and round 2.
+- **Threshold transfer** (the G2 failure) is an evaluation problem, not a model one. The panel reports CSI and SEDI on each winter at thresholds set on the other four winters (max CSI, and frequency bias 1, 3 and 5). No threshold rule is chosen for the frozen model; its rules stay those of `results/stage2_revision_protocol.md`.
+- **Shadow model:** a round-2 candidate that is "better than v1" can only be proposed for the live season through its own pre-registration, which is Connor's decision.
