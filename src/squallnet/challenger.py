@@ -219,10 +219,51 @@ for _n, _o in ROUND2.items():
     CANDIDATES[_n] = _v2(**_o)
 
 
+# ---------- round 3: extended inputs and the research-backed models -----------
+# AI-assisted (Claude), 2026-12-02, see protocol.md section 9 (registered before any
+# round-3 fit). Needs load_frames(extended=True). model_v3.py and features_x.py are
+# hashed into their cache keys.
+def _r3(kind: str, **opts):
+    def fit_fn(train, valid, seed):
+        from . import model_v3 as m3
+        if kind == "gbm":
+            return m3.GBMX(seed=seed, **opts).fit(train, valid)
+        if kind == "gbm_additive":     # interaction test M0: every feature in its own group
+            g = m3.GBMX(seed=seed, monotone=True)
+            g.base.params["interaction_constraints"] = [[i] for i in range(len(g.base.features))]
+            return g.fit(train, valid)
+        if kind == "aux":
+            cat = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
+            cat = cat[cat["winter"].isin(sorted(train["winter"].unique()))]
+            return m3.AuxGBMX(seed=seed, monotone=True, catalog=cat).fit(train, valid)
+        if kind == "v3":
+            return m3.fit_v3(train, valid, replace(m3.ConfigV3(seed=seed, **opts), **CFG_OVERRIDES),
+                             log=lambda *_: None)
+        raise ValueError(kind)
+    fit_fn._extra_code = ("model_v3.py", "features_x.py")
+    fit_fn._opts = {"kind": kind, **opts}
+    return fit_fn
+
+
+ROUND3 = {
+    "lgbm_x": _r3("gbm"),                          # tuned LightGBM, all extended inputs
+    "lgbm_mono_x": _r3("gbm", monotone=True),      # + physics directions on every ingredient column
+    "lgbm_add_x": _r3("gbm_additive"),             # interaction test M0 (additive, monotone)
+    "lgbm_aux_x": _r3("aux"),                      # two-stage: any collapse -> squall
+    "v3": _r3("v3"),                               # physics hazard, lead-matched + context + clean recipe
+}
+CANDIDATES.update(ROUND3)
+ROUND3_FAMILY = ("lgbm_x", "lgbm_mono_x", "lgbm_aux_x", "v3@3")   # lgbm_add_x is a diagnostic
+
 # ---------- running ---------------------------------------------------------
-def load_frames(winters=DEV_WINTERS) -> dict:
+def load_frames(winters=DEV_WINTERS, extended: bool = False) -> dict:
+    """Development feature frames. extended=True joins the round-3 columns of
+    features_x (same rows; the frame hash ignores them, so earlier caches stay valid)."""
     from .pipeline import features_path
     _guard(winters)
+    if extended:
+        from .features_x import load_with_x
+        return {w: load_with_x(w) for w in winters}
     return {w: pd.read_parquet(features_path(w)) for w in winters}
 
 
@@ -260,7 +301,12 @@ def _frame_sha(df: pd.DataFrame) -> str:
     import hashlib
     key = id(df)
     if key not in _FRAME_SHA or _FRAME_SHA[key][0] is not df:
-        v = pd.util.hash_pandas_object(df, index=False).to_numpy()
+        # round-3 extended columns are derived from files already hashed into the
+        # round-3 recipes (features_x.py); the base columns identify the frame
+        from .features_x import REGIME_COLS, lead_columns
+        x = set(REGIME_COLS) | set(lead_columns())
+        base = df[[c for c in df.columns if c not in x]] if x & set(df.columns) else df
+        v = pd.util.hash_pandas_object(base, index=False).to_numpy()
         _FRAME_SHA[key] = (df, hashlib.sha256(v.tobytes()).hexdigest())
     return _FRAME_SHA[key][1]
 

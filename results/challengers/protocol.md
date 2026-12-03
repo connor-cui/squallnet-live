@@ -97,3 +97,32 @@ Both can be checked from the cached round-1 predictions, with no new fits.
 
   Reported per calibrator: pooled Brier skill, CORP miscalibration, log-loss skill, observed/forecast ratio for forecasts ≥ 0.1, and pooled AP at 60 and 180 min. **Rule:** a variant is preferred over (a) if it lowers pooled log loss at both 60 and 180 min for v1, and pooled AP at 60 min does not fall by more than the seed-noise margin m. The frozen model's calibrator is not changed. A preferred variant would apply only to a later shadow model.
 - **Blend.** `blend_v1_lgbm_mono` is the equal-weight mean of the two calibrated (a) probabilities in each fold. No weight is tuned. It is chosen to keep monotone physics directions in both members. It is evaluated like a section 3 candidate against v1 (paired AP at 60 and 180 min, 2,000 day resamples, folds won). It forms its own one-member family, so there is no Holm correction.
+
+## 9. Round 3: more inputs and research-backed models (registered 2026-12-02, before any round-3 fit)
+
+AI-assisted (Claude), 2026-12-02, see `ai_log.md`. Connor asked to make the detector less weak, using methods found by deep research (`docs/research/reports/ML methods for squall weak spots.md`). This section was written after round 2's decision run (`compare_round2.json`: no round-2 fix was better than v1) and before any round-3 fit. Round 3 is exploratory development work, like rounds 1–2. The frozen model and the holdout are untouched.
+
+**New inputs** (`src/squallnet/features_x.py`). They come from files already on disk and use only values known at issue time:
+- lead-matched HRRR forecast hours f02, f03 and f04 from the usable cycle: the SSP ingredients, SSP, reflectivity, snow flag, visibility, gust and rain rate, at the point and within 25 km;
+- the unused HRRR columns already in the frames;
+- storm-regime context from all stations at the same issue time, domain-wide and within 250 km.
+
+Check before fitting: the f02 ingredients reproduce the existing ingredient columns exactly (max difference 0).
+
+| Candidate | What it is | Falsifiable mechanism check (development winters, leave-one-winter-out) |
+|---|---|---|
+| `lgbm_x` | Tuned LightGBM (same settings as `lgbm_tuned`) on all extended inputs | Pooled AP at 60 min above `lgbm_tuned`'s. The share of false-alarm weight on the 5 worst days (diagnostic panel, transferred max-CSI threshold) is lower than `lgbm_tuned`'s |
+| `lgbm_mono_x` | Same, with physics directions on every ingredient column (all leads) | As `lgbm_x`, against `lgbm_mono` |
+| `lgbm_add_x` | Diagnostic only, not in the family: `lgbm_mono_x` with no interactions allowed | AP(`lgbm_mono_x`) − AP(`lgbm_add_x`) measures what interactions add. An additive physics model is justified if it is ≤ m |
+| `lgbm_aux_x` | Two-stage: a LightGBM on ANY catalogued visibility collapse (strict or not, cross-fitted by winter inside the training winters) gives the starting log-odds (`init_score`) for the squall model; monotone | AP at 60 min above `lgbm_mono_x`'s |
+| `v3@3` | Physics hazard: each segment's ingredients from the HRRR hour valid in it, through one monotone curve per ingredient; positive per-ingredient-per-segment scales shrunk toward a shared scale; curves with spread starting knots; trigger network with the context inputs; per-segment intercepts at the observed base hazard; pos_weight 1; decoupled weight decay on trigger weights only; stopping on the unweighted validation loss; 3 seeds averaged | Spearman(p60, p180) ≤ 0.95 (v1: 0.984). AP at 180 min above v1's |
+
+- **Rules:** as sections 2, 4 and 6. Reference v1 (seed 0), margin m from experiment 0 (0.005), 2,000 day resamples for the decision run, verdicts at 60 and 180 min.
+- **Holm family:** `lgbm_x`, `lgbm_mono_x`, `lgbm_aux_x`, `v3@3`.
+- **Also reported (no verdict):** each candidate against `lgbm_tuned`; the per-winter mean AP next to the pooled AP; the full diagnostic panel.
+- **Blend:** the equal-weight blend of `v3@3` and `lgbm_mono_x` (calibrated probabilities, nothing tuned) is computed afterwards, like section 8, as its own one-member family.
+- **Not run in round 3, from the research:**
+  - travel-time upstream features and a Hawkes term (they need new code for flow-aligned station selection);
+  - I-spline curves and the 2-D lattice (only if `lgbm_add_x` shows interactions matter);
+  - TabPFN (GPU), ranking losses, graph networks and sequence encoders (rejected).
+- **Shadow model:** a round-3 candidate that is "better than v1" can only become a live shadow model through its own pre-registration, which is Connor's decision. The live job does not compute the extended inputs yet.
