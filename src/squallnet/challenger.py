@@ -608,7 +608,9 @@ def decide(res: dict, min_margin: float = 0.005) -> dict:
     if lad is not None and m is not None:
         hi = lad["minus_reference_ci95"][1]
         out["ladder_v1_noninferior_to_lgbm_tuned"] = bool(np.isfinite(hi) and hi < m)
-        out["ladder_lgbm_tuned_better_than_v1"] = out["by_horizon"]["60"]["verdict"]["lgbm_tuned"] == "better than reference"
+        # lgbm_tuned has a verdict only when it is in the Holm family (round 1, not rounds 2-3)
+        v_lt = out["by_horizon"]["60"]["verdict"].get("lgbm_tuned")
+        out["ladder_lgbm_tuned_better_than_v1"] = None if v_lt is None else v_lt == "better than reference"
     # Shadow eligibility: better at 60 and not worse at 180; simplest first.
     v60 = out["by_horizon"]["60"]["verdict"]
     v180 = out["by_horizon"].get("180", {}).get("verdict", {})

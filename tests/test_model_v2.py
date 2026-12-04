@@ -85,3 +85,16 @@ def test_round2_family_is_used_for_holm_and_shadow():
     assert d["shadow_proposal"] == "v2_seg"
     res.pop("family")                                        # no family named: round 1's, unchanged
     assert set(challenger.decide(res)["by_horizon"]["60"]["verdict"]) == set(challenger.PROTOCOL_FAMILY)
+
+def test_decide_with_lgbm_tuned_outside_the_family():
+    # round 3 compares lgbm_tuned as a reported comparator, not a family member (crashed before, 2026-12-04)
+    from squallnet import challenger
+    row = lambda d, lo, hi, p, won: {"minus_reference": d, "minus_reference_ci95": (lo, hi),
+                                     "p_one_sided_better": p, "folds_won": won}
+    t60 = {"v1": {}, "v1#1": row(-0.003, -0.02, 0.01, 0.6, 2),
+           "lgbm_tuned": row(0.004, -0.01, 0.02, 0.3, 3), "lgbm_aux_x": row(0.03, 0.01, 0.06, 0.001, 4)}
+    res = {"reference": "v1", "decision_run": True, "family": list(challenger.ROUND3_FAMILY),
+           "horizons": {"60": {"pooled": t60}, "180": {"pooled": t60}}}
+    d = challenger.decide(res)
+    assert d["ladder_lgbm_tuned_better_than_v1"] is None and "ladder_v1_noninferior_to_lgbm_tuned" in d
+    assert d["by_horizon"]["60"]["verdict"]["lgbm_aux_x"] == "better than reference"
