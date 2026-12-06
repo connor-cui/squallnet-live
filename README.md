@@ -147,3 +147,7 @@ Before going public, decide whether `CLAUDE.md`, `notebook.md` and `ai_log.md` (
   - HRRR ingredients: about 1 minute per winter.
 
 `requirements.in` lists the top-level packages; `requirements.txt` is the exact `pip freeze`. `tests/test_env.py` checks the environment.
+
+---
+
+**Correction, 2026-12-06 (AI-assisted, Claude; appended, the text above is unchanged).** The headings "Connor runs these" describe the plan. In fact, Claude ran the Stage 1–3 commands from 2026-11-25 to 2026-12-06, while ISEF was set aside (`docs/isef/provenance.md`). From 2026-12-06, Connor runs them again, under the restored authorship rules (`CLAUDE.md`).

@@ -31,3 +31,7 @@ Attempt 1 failed because the 60-min alarm threshold set on 2023 did not carry ov
 3. Still tied: the simpler candidate (fewer seeds, then fewer inputs).
 
 The chosen candidate is then trained exactly like v1 (`train` on 2020–22, early stopping and calibration on 2023; LightGBM seed 0 alongside for comparison), and `g2-report --attempt 2` is run once. Under the retry rule, 2024–25 is reported as a model-selection winter from here on; the 2025–26 holdout and the live season remain the clean tests. The gate criterion itself is unchanged.
+
+---
+
+**Correction, 2026-12-06 (AI-assisted, Claude; appended, the text above is unchanged).** Line 3 says "Connor chose Option A". Other records say Claude chose it at Connor's request: `ai_log.md:31` ("Claude chose Option A") and `docs/stages.md:113`. Connor's recorded words were "do which one you think is". The accurate statement is that Option A was chosen by Claude after Connor delegated the choice (`docs/isef/provenance.md`, G2 attempt 2).

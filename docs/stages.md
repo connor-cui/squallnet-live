@@ -191,3 +191,11 @@ Each stage lists its goal, the work, who does what, and the gate that must pass 
   - help making figures, credited to whoever wrote the plotting code (for example, "Graph created by Connor using matplotlib; plotting code AI-assisted, see ai_log.md");
   - questions that help Connor find limitations (quiet winter, station sparsity, label errors, a LAMP tie, HRRR changes);
   - mock interviews: ask the questions a judge would, and push on weak answers.
+
+---
+
+**Correction, 2026-12-06 (AI-assisted, Claude; appended, the text above is unchanged).** Two statements above describe the plan, not what happened:
+- "each judged by Connor on radar": all 222 hand-check verdicts so far were Claude's (`results/g1_report.md:5`; `docs/isef/provenance.md`).
+- "Gate evidence comes from the output of scripts Connor ran": the G1 and G2 evidence came from runs Claude made between 2026-11-25 and 2026-12-06.
+
+Connor's own label audit and reproduction runs are planned in `docs/isef/label_audit_requirements.md` and `docs/isef/reproduction_runs.md`.

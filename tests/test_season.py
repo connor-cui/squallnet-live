@@ -316,7 +316,10 @@ def test_ablations_with_seeds_and_curves(fake_project):
     info = pipeline.train_all(cfg=ModelConfig(epochs=3, patience=2), log=lambda *_: None)
     paths = season.plot_ingredient_curves(Path(info["dir"]), pd.read_parquet(pipeline.features_path(2020)))
     assert len(paths) == 4 and all(p.exists() and p.stat().st_size > 1000 for p in paths)
-    assert "AI-assisted" in paths[0].with_suffix(".caption.txt").read_text()
+    cap = paths[0].with_suffix(".caption.txt").read_text()
+    assert "AI-assisted" in cap and "not recorded" in cap and "Connor" not in cap   # no default credit (2026-12-06)
+    paths = season.plot_ingredient_curves(Path(info["dir"]), pd.read_parquet(pipeline.features_path(2020)), made_by="Connor")
+    assert paths[0].with_suffix(".caption.txt").read_text().startswith("Graph created by Connor")
 
 
 def _square(lon0, lat0, h=0.3):

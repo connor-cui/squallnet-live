@@ -732,7 +732,7 @@ def cmd_curves(a):
     from .pipeline import features_path
     from .season import plot_ingredient_curves
     tr = pd.concat([pd.read_parquet(features_path(w)) for w in config.SPLITS["train"]], ignore_index=True)
-    for p in plot_ingredient_curves(Path(a.model_dir), tr):
+    for p in plot_ingredient_curves(Path(a.model_dir), tr, made_by=a.made_by):
         print(p)
 
 
@@ -1116,7 +1116,9 @@ def main(argv=None):
     p.add_argument("--log-dir", nargs="+", required=True); p.add_argument("--catalog", required=True)
     p.add_argument("--coverage", required=True); p.add_argument("--warnings", required=True, help="IEM sbw_interval GeoJSON")
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_warnings_compare)
-    p = sub.add_parser("curves"); p.add_argument("--model-dir", required=True); p.set_defaults(f=cmd_curves)
+    p = sub.add_parser("curves"); p.add_argument("--model-dir", required=True)
+    p.add_argument("--made-by", required=True, help="who is running this (named in the figure caption)")
+    p.set_defaults(f=cmd_curves)
     # ---- retrospective challengers (AI-assisted (Claude), 2026-12-06) ----
     p = sub.add_parser("features-xn", help="leak-free regime columns for one development winter")
     p.add_argument("--winter", type=int, required=True)

@@ -474,7 +474,8 @@ LABELS = {"instability": "Instability, -(theta-e 2 km - theta-e sfc) (K)",
           "tw2_c": "2 m wet-bulb temperature (deg C)"}
 
 
-def plot_ingredient_curves(model_dir: Path, train: pd.DataFrame, out_dir: Path | None = None) -> list[Path]:
+def plot_ingredient_curves(model_dir: Path, train: pd.DataFrame, out_dir: Path | None = None,
+                           made_by: str | None = None) -> list[Path]:
     """One figure per learned ingredient factor. Interpretation is Connor's."""
     import matplotlib
     matplotlib.use("Agg")
@@ -496,8 +497,11 @@ def plot_ingredient_curves(model_dir: Path, train: pd.DataFrame, out_dir: Path |
         p = out_dir / f"ingredient_{name}.png"
         fig.savefig(p)
         plt.close(fig)
-        p.with_suffix(".caption.txt").write_text(
-            "Graph created by Connor using matplotlib; plotting code AI-assisted, see ai_log.md.\n")
+        # The caption names whoever actually ran this. 2026-12-06 correction: it used to say
+        # "Graph created by Connor" whoever ran it (docs/isef/compliance_audit.md item 18).
+        who = f"Graph created by {made_by} using matplotlib" if made_by else \
+            "Graph made with matplotlib; who ran the plotting code was not recorded"
+        p.with_suffix(".caption.txt").write_text(f"{who}; plotting code AI-assisted (Claude), see ai_log.md.\n")
         paths.append(p)
     return paths
 

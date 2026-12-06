@@ -51,3 +51,7 @@ To begin, read `CLAUDE.md`, `docs/stages.md`, `docs/plan.md` and `README.md`, an
 - how many days are left to the December 15 freeze;
 - what Stage 0 involves for each of us;
 - the first thing I should do today.
+
+---
+
+**Note, 2026-12-06 (AI-assisted, Claude; appended).** This prompt is written in Connor's voice, but Claude wrote it on 2026-11-23/24 (`ai_log.md:8`). It is a working prompt, not Connor's own writing.
