@@ -225,3 +225,13 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli challenger-compare --names "spline_ssp_dec,spline_ssp" --extended none --seeds 0,1,2 --tag spline_dec_s3
   ```
+
+---
+
+## Not built, on purpose: ordinal or multiclass targets and hard negatives (plan step 10)
+
+- **Decision (Claude, delegated, 2026-12-06):** wait for the `dev-diag` false-alarm breakdown (V7) before building the label-changing track. These methods change or reweight the training target, so the project's rules require your dated `notebook.md` entry and results under both label versions. That's a cost worth paying only if the diagnostic shows the false alarms they would fix are common.
+- **Stop rule from the round-2 report:** if the near-miss share and the blowing-snow share among the top false alarms are both small (the report suggests about 10% as the bar; you set it), skip the track.
+- **Already covered without changing the label:** `spline_aux` (V9) uses every catalogued collapse as an auxiliary signal. That's most of what an ordinal target would add.
+- **Can't be built from current data:** a "blowing snow" class, because the catalog has no such label (its classes are squall, synoptic, lake effect, broad echo, warm, no echo, radar missing, other). A multiclass model would first need a labelling rule, and labelling rules are yours to define.
+- **On the plan's cut list:** "weak-supervision labels" (one-sided smoothing of doubtful positives belongs there).
