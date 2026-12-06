@@ -313,6 +313,24 @@ def _new(kind: str):
 NEWEVIDENCE = {"lgbm_new": _new("lgbm"), "spline_ssp_new": _new("spline")}
 CANDIDATES.update(NEWEVIDENCE)
 
+
+# Aux-offset spline and distilled student spline (round-2 plan steps 4 and 9;
+# docs/experiments/variants.md V9). Base inputs only.
+def _splus(kind: str, mimic: float = 0.0):
+    def fit_fn(train, valid, seed):
+        from .splineplus import AuxSpline, StudentSpline
+        if kind == "aux":
+            return AuxSpline(seed=seed).fit(train, valid)
+        return StudentSpline(seed=seed, mimic_weight=mimic).fit(train, valid)
+    fit_fn._extra_code = ("splineplus.py", "splinehazard.py", "model_v3.py")
+    fit_fn._opts = {"kind": f"spline_{kind}", "mimic": mimic}
+    return fit_fn
+
+
+SPLINEPLUS = {"spline_aux": _splus("aux"), "spline_student_w03": _splus("student", 0.3),
+              "spline_student_w1": _splus("student", 1.0)}
+CANDIDATES.update(SPLINEPLUS)
+
 # ---------- running ---------------------------------------------------------
 def load_frames(winters=DEV_WINTERS, extended: bool = False, new_features: bool = False) -> dict:
     """Development feature frames. extended=True joins the round-3 columns of

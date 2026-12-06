@@ -102,6 +102,11 @@ class SplineConfig:
     seed: int = 0
     ingredients: list = field(default_factory=lambda: list(INGREDIENTS))
     trigger: list = field(default_factory=lambda: list(TRIGGER))
+    # 2026-12-06 (plan steps 4 and 9): columns entering the log hazard linearly with one
+    # learned coefficient each (e.g. an auxiliary any-collapse log-odds), and the weight
+    # of a mimic term pulling the student's logits toward a teacher's (distillation)
+    linear: list = field(default_factory=list)
+    mimic_weight: float = 0.0
 
 
 class SplineNet(nn.Module):
@@ -117,6 +122,7 @@ class SplineNet(nn.Module):
             nn.init.zeros_(self.h[2].bias)
         self.bias = nn.Parameter(torch.tensor(-4.0))
         self.seg = nn.Parameter(torch.zeros(len(HORIZONS)))
+        self.lin = nn.Parameter(torch.zeros(len(cfg.linear)))
         self.register_buffer("seg_hours", torch.tensor(np.diff(SEG_EDGES_MIN) / 60.0, dtype=torch.float32))
 
     def curves(self, basis: dict) -> torch.Tensor:
@@ -126,20 +132,37 @@ class SplineNet(nn.Module):
             out = out + DIRECTION[k] * (basis[k] @ nn.functional.softplus(self.theta[k]))
         return out
 
-    def segment_hazards(self, basis: dict, xt):
+    def segment_hazards(self, basis: dict, xt, xl=None):
         n = next(iter(basis.values())).shape[0]
-        lh = (self.bias + self.curves(basis)).expand(n)[:, None] + self.seg[None, :]
+        lh = (self.bias + self.curves(basis)).expand(n)
+        if xl is not None and xl.shape[1]:
+            lh = lh + xl @ self.lin
+        lh = lh[:, None] + self.seg[None, :]
         if self.h is not None:
             lh = lh + self.h(xt)
         return torch.exp(lh) * self.seg_hours[None, :]
 
-    def probs(self, basis, xt):
-        return 1 - torch.exp(-torch.cumsum(self.segment_hazards(basis, xt), dim=1))
+    def probs(self, basis, xt, xl=None):
+        return 1 - torch.exp(-torch.cumsum(self.segment_hazards(basis, xt, xl), dim=1))
 
 
 class FittedSpline:
-    def __init__(self, cfg, net, knots, median, std_t):
+    def __init__(self, cfg, net, knots, median, std_t, lin_stats=None):
         self.cfg, self.net, self.knots, self.median, self.std_t = cfg, net, knots, median, std_t
+        self.lin_stats = lin_stats or {}
+
+    def _xl(self, df):
+        if not self.cfg.linear:
+            return torch.zeros((len(df), 0))
+        cols = []
+        for c in self.cfg.linear:
+            med, mu, sd = self.lin_stats[c]
+            cols.append(((df[c].astype(float).fillna(med) - mu) / sd).to_numpy())
+        return torch.tensor(np.column_stack(cols), dtype=torch.float32)
+
+    def linear_coef(self) -> dict:
+        """Learned coefficient per linear column (per standard deviation of that column)."""
+        return dict(zip(self.cfg.linear, self.net.lin.detach().numpy().tolist()))
 
     def _basis(self, df) -> dict:
         out = {}
@@ -155,7 +178,7 @@ class FittedSpline:
     def predict(self, df: pd.DataFrame) -> pd.DataFrame:
         self.net.eval()
         with torch.no_grad():
-            p = self.net.probs(self._basis(df), self._xt(df)).numpy()
+            p = self.net.probs(self._basis(df), self._xt(df), self._xl(df)).numpy()
         return pd.DataFrame(p, columns=[f"p_{h}" for h in HORIZONS], index=df.index)
 
     def curve(self, name: str, n: int = 101) -> pd.DataFrame:
@@ -188,24 +211,35 @@ def initial_theta(train: pd.DataFrame, cfg: SplineConfig, knots: dict, median: d
     return out
 
 
-def fit_spline(train: pd.DataFrame, valid: pd.DataFrame, cfg: SplineConfig = SplineConfig(), log=print) -> FittedSpline:
+def fit_spline(train: pd.DataFrame, valid: pd.DataFrame, cfg: SplineConfig = SplineConfig(), log=print,
+               teacher_logits: np.ndarray | None = None) -> FittedSpline:
+    """teacher_logits: (len(train), 4) logits of a teacher's p_30..p_180 for the
+    TRAINING rows (cross-fitted by the caller); used only when cfg.mimic_weight > 0."""
     if cfg.init not in ("ssp", "flat"):
         raise ValueError(cfg.init)
+    if cfg.mimic_weight > 0 and (teacher_logits is None or len(teacher_logits) != len(train)):
+        raise ValueError("mimic_weight > 0 needs teacher_logits for every training row")
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     median = {k: float(train[k].median()) for k in cfg.ingredients}
     knots = {k: make_knots(train[k].fillna(median[k]), cfg.n_basis) for k in cfg.ingredients}
     std_t = Standardizer().fit(train, list(cfg.trigger))
+    lin_stats = {}
+    for c in cfg.linear:
+        med = float(train[c].median())
+        x = train[c].astype(float).fillna(med)
+        lin_stats[c] = (med, float(x.mean()), float(x.std()) or 1.0)
     net = SplineNet(cfg, 2 * len(std_t.cols), initial_theta(train, cfg, knots, median))
-    m = FittedSpline(cfg, net, knots, median, std_t)
+    m = FittedSpline(cfg, net, knots, median, std_t, lin_stats)
 
     def tens(df):
         tau = torch.tensor(np.minimum(df["tau_min"].to_numpy(float), 1e6), dtype=torch.float32)
         w = torch.tensor(df["weight"].to_numpy(float) * np.where(df["tau_min"] <= HORIZONS[-1], cfg.pos_weight, 1.0),
                          dtype=torch.float32)
-        return m._basis(df), m._xt(df), tau, w
+        return m._basis(df), m._xt(df), tau, w, m._xl(df)
 
     tr, va = tens(train), tens(valid)
+    tl = torch.tensor(np.asarray(teacher_logits, float), dtype=torch.float32) if cfg.mimic_weight > 0 else None
     opt = torch.optim.Adam(net.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     best, best_state, bad, n = np.inf, None, 0, len(train)
     for ep in range(cfg.epochs):
@@ -213,13 +247,18 @@ def fit_spline(train: pd.DataFrame, valid: pd.DataFrame, cfg: SplineConfig = Spl
         perm = torch.randperm(n)
         for s in range(0, n, cfg.batch_size):
             b = perm[s:s + cfg.batch_size]
-            loss = survival_nll(net.segment_hazards({k: v[b] for k, v in tr[0].items()}, tr[1][b]), tr[2][b], tr[3][b])
+            sh = net.segment_hazards({k: v[b] for k, v in tr[0].items()}, tr[1][b], tr[4][b])
+            loss = survival_nll(sh, tr[2][b], tr[3][b])
+            if tl is not None:
+                p = (1 - torch.exp(-torch.cumsum(sh, dim=1))).clamp(1e-7, 1 - 1e-7)
+                wb = tr[3][b]
+                loss = loss + cfg.mimic_weight * ((torch.log(p / (1 - p)) - tl[b]) ** 2).mean(1).mul(wb).sum() / wb.sum()
             opt.zero_grad()
             loss.backward()
             opt.step()
         net.eval()
         with torch.no_grad():
-            vl = float(survival_nll(net.segment_hazards(va[0], va[1]), va[2], va[3]))
+            vl = float(survival_nll(net.segment_hazards(va[0], va[1], va[4]), va[2], va[3]))
         if vl < best - 1e-5:
             best, bad = vl, 0
             best_state = {k: v.clone() for k, v in net.state_dict().items()}

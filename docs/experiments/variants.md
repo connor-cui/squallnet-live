@@ -191,3 +191,21 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli transfer-region --names "spline_ssp,lgbm_tuned" --rescale station_z --tag region_z_s0
   ```
+
+---
+
+## V9. Auxiliary collapse offset in the spline hazard; spline hazard as a distilled student with mimic weight 0.3 or 1.0 (plan steps 4 and 9)
+
+- **Module:** `src/squallnet/splineplus.py` (and `linear` / `mimic_weight` in `splinehazard.py`). **Tests:** `tests/test_splineplus.py`. **Candidates:** `spline_aux`, `spline_student_w03`, `spline_student_w1`.
+- **`spline_aux`:**
+  - **What it adds:** an "any visibility collapse within 180 min" LightGBM, trained on every catalogued collapse (far more positives than strict squalls). Its log-odds enters the hazard with one learned coefficient κ (`AuxSpline.kappa()`).
+  - **Leakage protection:** it is cross-fitted by winter (the test checks no winter is scored by a model trained on it) and uses base inputs only, so the round-3 regime leak can't enter. This is the interpretable version of round 3's best exploratory idea.
+  - **Falsifier:** κ's interval across folds and seeds includes 0, or the gain disappears when the auxiliary model is trained on as many events as there are strict onsets (a follow-up variant not built yet).
+- **Students, two mimic weights:** the spline hazard is trained on the labels plus a term pulling its logits toward a LightGBM teacher's logits, cross-fitted by winter.
+  - **Why both:** 0.3 mostly keeps the student's own fit to the labels; 1.0 pushes harder toward the teacher. Comparing them shows how much of the teacher's ranking an additive, monotone model can hold.
+  - **Mechanism checks:** `StudentSpline.fidelity()` (R² of student logits against the teacher's on the test winter), and curve bands narrower than v1's.
+- **Cost:** spline fits plus cheap LightGBM cross-fits, about one v1 fit per fold and seed. Run overnight or on Colab.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "spline_aux,spline_student_w03,spline_student_w1,spline_ssp" --extended none --seeds 0,1,2 --tag splineplus_s3
+  ```
