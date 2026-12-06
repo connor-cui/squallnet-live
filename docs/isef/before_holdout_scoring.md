@@ -113,3 +113,10 @@ Primary success, as registered: the paired 95% CI of (model − method) for AP a
 | RRFS: SCN 26-48 (updated 2026-10-15, effective 2026-11-03); HRRR still supplies REFS members | `citation_check.md` C29 |
 | Live and holdout count lead time differently (live counts onsets during downtime) | `docs/research/critiques/live_holdout_plan.md:137` |
 | A proposed minimum: "≥ 20 onsets on ≥ 8 days, else inconclusive" (an AI suggestion, not a decision) | `results/method_critique_2026-12-02.md:41` |
+
+---
+
+**Note, 2026-12-06 (later; AI-assisted, Claude; appended).** The experiment code added today (`docs/experiments/`) is exploratory and never reads the holdout. None of it has to happen before `holdout-score`. Three points touch this checklist:
+- **Round-3 results:** round-3 regime columns had a look-ahead leak through the row filter (`docs/experiments/variants.md` V1). Don't cite any round-3 number, or use it to motivate a registered decision, until the corrected rerun (`docs/experiments/run_sheet.md` step 7) is done.
+- **Holdout scorer:** `holdout-score` now records the scorer's git commit and file hashes, and the row sets it scored (`season.scorer_provenance`, `season.row_sets`). The dress rehearsal (`REHEARSAL=1`) passes end to end again.
+- **HRRR f04 latency:** the frozen features read the usable cycle's f04, so measuring its posting time (`hrrr-latency`, run sheet step 17b) is worth doing before the holdout score, so the result can be stated with the measured margin.
