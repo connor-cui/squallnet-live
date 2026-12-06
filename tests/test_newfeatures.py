@@ -74,7 +74,7 @@ def test_lagged_members_use_usable_and_older_cycles():
     p = features.index_points(pts)
     issue = T("2022-01-15 12:20")
     f = nf.lagged(p, "AAA", issue)
-    assert np.isfinite(f["lag_ssp_mean_s60"]) and np.isfinite(f["ssp_trend_f2_f4"])
+    assert np.isfinite(f["lag_ssp_mean_s60"]) and np.isfinite(f["ssp_trend_f1_f3"])
     assert 0 <= f["lag_snow_frac_s120"] <= 1
 
 
@@ -138,3 +138,18 @@ def test_new_candidates_fit_on_frames_with_new_columns():
     m = challenger.CANDIDATES["lgbm_new"](tr, va, 0)
     assert set(nf.NEW_COLS) <= set(m.features)
     assert m.predict(va).notna().all().all()
+
+
+def test_usable_cycle_f04_is_never_read():
+    """Latency: the usable cycle's f04 may not exist at the issue time live."""
+    from squallnet import hrrr
+    _, pts = _world()
+    issue = T("2022-01-15 12:20")
+    c0 = pd.Timestamp(hrrr.usable_cycle(issue.to_pydatetime()))
+    a = nf.lagged(features.index_points(pts), "AAA", issue)
+    p2 = pts.copy()
+    sel = (p2["cycle"] == c0) & (p2["fh"] == 4)
+    p2.loc[sel, "ssp"] = 999.0
+    p2.loc[sel, "hrrr_csnow"] = 1.0 - p2.loc[sel, "hrrr_csnow"]
+    b = nf.lagged(features.index_points(p2), "AAA", issue)
+    assert a == b or all((np.isnan(a[k]) and np.isnan(b[k])) or a[k] == b[k] for k in a)

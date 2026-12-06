@@ -25,7 +25,8 @@ Groups
 - LAGGED (step 7, lead time): time-lagged HRRR members (the usable cycle and
   the one and two before it) valid near the middle of each later segment:
   SSP mean and spread, fraction of members with snow, and the usable cycle's
-  f02 -> f04 SSP trend.
+  f01 -> f03 SSP trend. The usable cycle's f04 is never read (its posting time
+  at the issue was not measured); older cycles' f04 is.
 """
 from __future__ import annotations
 
@@ -42,10 +43,14 @@ SEGMENTS = ((0, 30), (30, 60), (60, 120), (120, 180))
 UPSTREAM_TT = ["up_tt_eta_min", "up_tt_n_0_30", "up_tt_n_30_60", "up_tt_n_60_120", "up_tt_n_120_180", "up_tt_src_n"]
 SRC_COLS = [f"src{j}_{c}" for j in range(N_SRC) for c in ("dist_km", "age_min")] + ["src_wind_ms"]
 LIFT = ["lift_dp_upwind_minus_local", "lift_div_obs", "lift_gradT850", "lift_fgen850"]
-LAGGED = [f"lag_{v}_s{k}" for k in (60, 120, 180) for v in ("ssp_mean", "ssp_sd", "snow_frac")] + ["ssp_trend_f2_f4"]
+LAGGED = [f"lag_{v}_s{k}" for k in (60, 120, 180) for v in ("ssp_mean", "ssp_sd", "snow_frac")] + ["ssp_trend_f1_f3"]
+# The 75-min HRRR latency was measured for f01-f03 only (hrrr.py:10-13); the usable
+# cycle's f04 may not be posted at the issue time live (2026-12-06 audit). So the
+# usable cycle contributes forecast hours <= 3; older cycles (posted earlier) may use f04.
+MAX_FH_USABLE = 3
 NEW_COLS = UPSTREAM_TT + LIFT + LAGGED                        # model inputs
 ALL_COLS = NEW_COLS + SRC_COLS                                 # + Hawkes inputs
-VERSION = "newfeatures-v1"
+VERSION = "newfeatures-v2"   # v2: usable cycle capped at f03 (latency)
 OUT_DIR = config.INTERIM / "features_new"
 _MIN = 60_000_000_000
 DROP_LOOKBACK_MIN = 180
@@ -197,7 +202,13 @@ def lagged(points_by_station: dict, station, issue) -> dict:
             a = pts.get(c)
             if a is None or not len(a["valid"]):
                 continue
-            j = int(np.argmin(np.abs(a["valid"] - target)))
+            ok = np.ones(len(a["valid"]), bool)
+            if c == c0:                                             # latency: usable cycle up to f03 only
+                ok = (a["valid"] - c0.value) <= MAX_FH_USABLE * 60 * _MIN
+            if not ok.any():
+                continue
+            cand = np.flatnonzero(ok)
+            j = int(cand[np.argmin(np.abs(a["valid"][cand] - target))])
             if abs(a["valid"][j] - target) > 45 * _MIN:            # no forecast hour near the segment
                 continue
             ssp.append(a["ssp"][j])
@@ -214,9 +225,9 @@ def lagged(points_by_station: dict, station, issue) -> dict:
     a = pts.get(c0)
     if a is not None and len(a["valid"]):
         fh = (a["valid"] - c0.value) / (60 * _MIN)
-        s2, s4 = a["ssp"][np.isclose(fh, 2)], a["ssp"][np.isclose(fh, 4)]
-        if len(s2) and len(s4) and np.isfinite(s2[0]) and np.isfinite(s4[0]):
-            f["ssp_trend_f2_f4"] = float(s4[0] - s2[0])
+        s1, s3 = a["ssp"][np.isclose(fh, 1)], a["ssp"][np.isclose(fh, 3)]
+        if len(s1) and len(s3) and np.isfinite(s1[0]) and np.isfinite(s3[0]):
+            f["ssp_trend_f1_f3"] = float(s3[0] - s1[0])
     return f
 
 

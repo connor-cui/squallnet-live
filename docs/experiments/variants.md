@@ -209,3 +209,5 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli challenger-compare --names "spline_aux,spline_student_w03,spline_student_w1,spline_ssp" --extended none --seeds 0,1,2 --tag splineplus_s3
   ```
+
+**V6 correction, 2026-12-06 (later):** the lagged-HRRR columns no longer read the usable cycle's f04, because its posting time at the issue was never measured (the 75-min latency covers f01–f03, `src/squallnet/hrrr.py:10-13`). The usable cycle now contributes up to f03, and older cycles may still contribute their f04. The trend column is `ssp_trend_f1_f3` (it was f02→f04). `newfeatures.VERSION` is now `newfeatures-v2`, so nothing cached from v1 is reused; nothing had been run yet. `tests/test_newfeatures.py::test_usable_cycle_f04_is_never_read` checks this.
