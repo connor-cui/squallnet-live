@@ -163,3 +163,31 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli synth-truth --models "v1,spline_ssp,spline_flat,lgbm_tuned" --mults 1,3,10
   ```
+
+---
+
+## V8. Evaluation designs: forward-chaining folds, and leave-region-out transfer with raw or station-rescaled inputs (round-1 ranks 3 and 10)
+
+- **Module:** `src/squallnet/transfer.py`. **Tests:** `tests/test_transfer.py`.
+- **Folds, variant pair:**
+  - **Leave-one-winter-out:** the existing folds, which also train on later winters.
+  - **Forward-chaining:** train only on winters before the validation and test winters, so 2022, 2023 and 2024 are the test winters.
+  - **Why both:** forward folds have less training data, so absolute AP should drop. What matters is whether the ranking of models stays the same. If it flips, that's a finding to disclose.
+- **Region transfer:** for each region (west lakes WI/IL/MI; Ohio valley OH/IN; NY/PA; northeast coast MA/ME/CT/NH/VT/RI/NJ), each recipe is fitted once on all stations and once on the other regions only. Both versions are scored on that region's stations in the test winter.
+  - The transfer gap is AP(in) − AP(out). The test checks that out-of-region fits never see the region's stations.
+  - The physics claim predicts a smaller gap for the physics-structured models than for LightGBM. `gap_difference` gives a day-bootstrap interval for the difference between the two models' gaps.
+- **Inputs, variant pair:**
+  - **`--rescale none`:** raw inputs.
+  - **`--rescale station_z`:** each ingredient becomes a z-score against its own station's training-winter climatology. This is a simple climate-invariant input in the spirit of Beucler et al. 2024 (a simplification of their physical rescaling, labelled as such).
+  - **Why both:** if rescaling shrinks LightGBM's gap but not the physics model's, the physics structure was already supplying that invariance.
+- **Cost:** region transfer needs one in-region fit per fold, plus one out-of-region fit per region per fold, per seed: 5 + 20 fits. That's minutes for LightGBM and an overnight or Colab run for v1 or the splines. "Extra regions" is on the plan's cut list, but this uses only regions already in the data.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli transfer-forward --names "v1,lgbm_tuned,spline_ssp" --tag fwd_s0
+  ```
+  ```powershell
+  & $py -m squallnet.cli transfer-region --names "spline_ssp,lgbm_tuned" --tag region_raw_s0
+  ```
+  ```powershell
+  & $py -m squallnet.cli transfer-region --names "spline_ssp,lgbm_tuned" --rescale station_z --tag region_z_s0
+  ```

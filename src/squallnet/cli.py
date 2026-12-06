@@ -930,6 +930,37 @@ def cmd_synth_truth(a):
     print(f"-> {out}")
 
 
+
+def cmd_transfer_forward(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: forward-chaining folds
+    from . import challenger, transfer as tf
+    frames = challenger.load_frames(new_features=a.new_features)
+    res = tf.forward_compare(a.names.split(","), frames, seeds=tuple(int(x) for x in a.seeds.split(",")))
+    res["run_utc"] = datetime.now(timezone.utc).isoformat()
+    out = config.RESULTS / "challengers" / f"forward_{a.tag}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps(res["models"], indent=1, default=str))
+    print(f"-> {out}")
+
+
+def cmd_transfer_region(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: leave-region-out transfer gaps
+    from . import challenger, transfer as tf
+    frames = challenger.load_frames(new_features=a.new_features)
+    names = a.names.split(",")
+    res = tf.region_transfer(names, frames, seeds=tuple(int(x) for x in a.seeds.split(",")),
+                             rescale=None if a.rescale == "none" else a.rescale)
+    if len(names) >= 2:
+        res["gap_difference_first_minus_second"] = tf.gap_difference(res, names[0], names[1], n_boot=a.n_boot)
+    for n in names:
+        res["models"][n].pop("_scores", None)
+    res["run_utc"] = datetime.now(timezone.utc).isoformat()
+    out = config.RESULTS / "challengers" / f"region_{a.tag}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps({n: {k: v for k, v in res["models"][n].items() if k != "per_region"} for n in names}, indent=1))
+    print(f"-> {out}")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1108,6 +1139,13 @@ def main(argv=None):
     p = sub.add_parser("synth-truth", help="plant a known hazard on development inputs; can each model recover it?")
     p.add_argument("--models", default="v1,spline_ssp,spline_flat,lgbm_tuned"); p.add_argument("--mults", default="1,3,10")
     p.add_argument("--seed", type=int, default=0); p.set_defaults(f=cmd_synth_truth)
+    p = sub.add_parser("transfer-forward", help="forward-chaining folds (train on earlier winters only)")
+    p.add_argument("--names", required=True); p.add_argument("--seeds", default="0"); p.add_argument("--tag", required=True)
+    p.add_argument("--new-features", action="store_true"); p.set_defaults(f=cmd_transfer_forward)
+    p = sub.add_parser("transfer-region", help="leave-region-out transfer gaps (first name minus second)")
+    p.add_argument("--names", required=True); p.add_argument("--seeds", default="0"); p.add_argument("--tag", required=True)
+    p.add_argument("--rescale", choices=["none", "station_z"], default="none"); p.add_argument("--n-boot", type=int, default=1000)
+    p.add_argument("--new-features", action="store_true"); p.set_defaults(f=cmd_transfer_region)
     a = ap.parse_args(argv)
     a.f(a)
 
