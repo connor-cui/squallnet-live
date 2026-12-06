@@ -9,7 +9,7 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 | Step | Status | Files | Commit | Open questions / notes |
 |---|---|---|---|---|
 | 1 Restore rules | done | `CLAUDE.md`, `.gitignore`, `open_questions.md` | see `git log` (step 1 commit) | — |
-| 2 Provenance ledger | not started | `provenance.md` | | |
+| 2 Provenance ledger | done | `provenance.md`; private `prompt_log_index.md` (gitignored) | step 2 commit | Q4 (what Connor did himself); conflicting Option A records |
 | 3 Compliance audit | not started | `compliance_audit.md` | | |
 | 4 Start-date options | not started | `start_date_options.md` | | |
 | 8 Before holdout scoring | not started | `before_holdout_scoring.md` | | |
