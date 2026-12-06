@@ -8,16 +8,16 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 
 | Step | Status | Files | Commit | Open questions / notes |
 |---|---|---|---|---|
-| 1 Restore rules | done | `CLAUDE.md`, `.gitignore`, `open_questions.md` | see `git log` (step 1 commit) | — |
-| 2 Provenance ledger | done | `provenance.md`; private `prompt_log_index.md` (gitignored) | step 2 commit | Q4 (what Connor did himself); conflicting Option A records |
-| 3 Compliance audit | done (lever scores added in step 9) | `compliance_audit.md` | step 3 commit | Item 8 (AI agent ran the work) is for the fair SRC; Q1–Q3, Q5 |
-| 4 Start-date options | done | `start_date_options.md` | step 4 commit | The choice is Connor's; the SRC decides the open parts |
-| 8 Before holdout scoring | done (#2, #3 coded; #5, #6 stopped and described) | `before_holdout_scoring.md`, `season.py`, `cli.py`, tests | steps 8+5 commit | test_season 22 passed; full suite 301 passed, 1 skipped; dress rehearsal fails at line 160 (pre-existing, confirmed on a clean checkout) |
-| 5 Label-audit prep | done (tool tested on made-up inputs; no real queue) | `label_audit_requirements.md`, `labelaudit.py`, `cli.py`, `tests/test_labelaudit.py` | steps 8+5 commit (one commit: both touch `cli.py`) | test_labelaudit 5 passed |
-| 11 Timeline | not started | `timeline.md` | | |
-| 6 Citations | done (out of order, to save the subagent's results before any compaction) | `citation_check.md` | step 6 commit | 1,326 found = 182 confirmed + 3 corrected + 1 not found + 1,140 background |
-| 7 Reproduction runs | not started | `reproduction_runs.md` | | |
-| 9 Lever scores | not started | section of `compliance_audit.md` | | |
+| 1 Restore rules | done | `CLAUDE.md`, `.gitignore`, `open_questions.md` | `3354c5c` | — |
+| 2 Provenance ledger | done | `provenance.md`; private `prompt_log_index.md` (gitignored) | `12b139c` | Q4 (what Connor did himself); conflicting Option A records |
+| 3 Compliance audit | done (lever scores added in step 9) | `compliance_audit.md` | `8f6d952` | Item 8 (AI agent ran the work) is for the fair SRC; Q1–Q3, Q5 |
+| 4 Start-date options | done | `start_date_options.md` | `fb512d4` | The choice is Connor's; the SRC decides the open parts |
+| 8 Before holdout scoring | done (#2, #3 coded; #5, #6 stopped and described) | `before_holdout_scoring.md`, `season.py`, `cli.py`, tests | `426e01f` | test_season 22 passed; full suite 301 passed, 1 skipped; dress rehearsal fails at line 160 (pre-existing, confirmed on a clean checkout) |
+| 5 Label-audit prep | done (tool tested on made-up inputs; no real queue) | `label_audit_requirements.md`, `labelaudit.py`, `cli.py`, `tests/test_labelaudit.py` | `426e01f` (one commit: both touch `cli.py`) | test_labelaudit 5 passed |
+| 11 Timeline | done | `timeline.md` | step 11 commit | Fair-dependent dates marked (Q1) |
+| 6 Citations | done (out of order, to save the subagent's results before any compaction) | `citation_check.md` | `441bc1a` | 1,326 found = 182 confirmed + 3 corrected + 1 not found + 1,140 background |
+| 7 Reproduction runs | done | `reproduction_runs.md` | step 7 commit | Run times mostly unmeasured; training determinism unverified |
+| 9 Lever scores | done | `compliance_audit.md` (last section) | step 9 commit | — |
 | 10 Judging prep | not started | `judging_prep.md` | | |
 
 ## Conflicts and precedence notes

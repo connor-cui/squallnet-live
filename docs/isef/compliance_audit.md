@@ -90,6 +90,34 @@ None of these can be presented as Connor's work. Each may be cited as AI-written
 | `results/tables/*.json`, `results/figures/*.png`, `data/processed/handcheck_*` | Outputs of Claude's runs | Report only with "run by Claude" until he reproduces them (`reproduction_runs.md`) |
 | `docs/isef/*` | This audit | Advice and facts for Connor; not ISEF material |
 
-## Lever scores (step 9)
+## Lever scores (step 9): AI-assisted advice for Connor
 
-Added in step 9.
+The levers L1–L7 are Claude's synthesis of past award abstracts (`docs/research/grand_award_patterns.md:54-64`); no official document gives the reasons for placements. Scores are 0–10: "now" means on today's evidence; "reachable" means realistically by the regional fair (no later than 2027-04-12), within the fair-test rules and this laptop.
+
+All of this sits behind two conditions. First, the SRC's answer on AI-run work (item 8). Second, the interview, worth 25 of 100 points, which scores "degree of independence" (Grand Award criteria page). A high lever score doesn't help if the work can't be shown to be Connor's.
+
+| Lever | Now | Reachable | One-line reason |
+|---|---|---|---|
+| L1 Named incumbent beaten by a factor | 4 | 6 | Development AP 0.040 vs the SSP's 0.0055 is about 7× (`results/freeze_basis_review.md:26-30`), but it is development data, run by Claude, and the confirmatory holdout has roughly a 30–55% chance to pass even if the model is better (`results/method_critique_2026-12-02.md:36`); HRRR VIS is near chance on this target, so beating it says little |
+| L2 A new artifact | 3 | 6 | A catalog of 237 strict ASOS visibility-collapse events with a hashed label exists (`docs/label_freeze.md`), but no human has checked it; Connor's audit with measured precision would make it a citable artifact (publishing it needs his OK) |
+| L3 Mechanism (physics inside the model) | 4 | 6 | Monotone SSP-ingredient curves are built in, but the ingredient-curve figures were never made (`src/squallnet/season.py:339`), the monotone nets use only 1–3 effective units, and the ablations were never run (`season.ablations`); tuned LightGBM scores about the same (0.042 vs 0.038, `results/diagnostics/analysis_dev.md:15-16`), so the physics has to earn its place by interpretability and robustness, not raw skill |
+| L4 Validation beyond the test split | 2 | 7 | Both confirmatory tests are pre-registered and untouched (the holdout and the live season), which is rare among weather projects; neither is scored yet, and the outcome is uncertain, but an honest pre-registered result, even a null one, is validation |
+| L5 A general method | 1 | 2 | Tied to one hazard in one region; extra regions are on the cut list (`CLAUDE.md`, Schedule) |
+| L6 Deployable endpoint | 6 | 7 | An hourly live job has run on GitHub Actions since 2026-12-02 (`ai_log.md:34`); uptime is unmeasured (G3 was replaced by a one-hour smoke test, `756b533`), and the booth must work offline (RB p. 4), so it is shown as a static record |
+| L7 Uncrowded question | 5 | 5 | No prior ISEF snow-squall nowcast was found, but NWS Burlington has a squall-probability project (`nwsmatthewclay/BTV-SnowSquall`), LAMP already issues station visibility guidance, and a Penn State/NOAA effort is planned (`docs/research/grand_award_patterns.md:110`) |
+
+No weather-forecasting project won an EAEV 1st or 2nd Award in 2022–2026; projects that beat an operational product placed 3rd or 4th (research report, 2026-12-05, local file). That makes L4 (a scored, pre-registered live season) the distinguishing lever.
+
+**The three changes that would raise the ceiling most:**
+
+1. **Make the live-season verification the lead evidence.**
+   - Connor writes and registers the live analysis plan: window, data cutoff, minimum onsets, change policy, and weekly runs for monitoring only.
+   - He measures uptime from the log and scores the season by that plan.
+   - It raises L4 and L6, and it is the part of the project no AI-run step has touched yet.
+2. **Connor's blind label audit, with non-events.**
+   - It gives his own precision and a recall study (`label_audit_requirements.md`), and every number is reported against the rule-defined catalog.
+   - It raises L2 and L4, and it is the strongest evidence of independence available.
+3. **Physics evidence Connor produces and interprets himself.**
+   - Ingredient-curve figures (`season.py` `curves`) and the 3-seed ablations, on Colab if the laptop is too slow.
+   - Tuned LightGBM is framed as the ablation that asks what the physics structure costs or buys, not as a rival to beat.
+   - It raises L3, and it gives the interview concrete things he can explain.
