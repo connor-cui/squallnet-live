@@ -864,6 +864,72 @@ def cmd_hawkes_layer(a):
     print(f"-> {out}")
 
 
+
+def _diag_frame(base_name: str, horizon: int):
+    """Development rows: KEEP, baselines, issue-time context columns, and the
+    cached out-of-fold scores of `base_name` (never trains). AI-assisted (Claude), 2026-12-06."""
+    from . import challenger
+    from .evaluate import methods
+    frames = challenger.load_frames()
+    b, sd = challenger._parse(base_name)
+    if not challenger.is_cached(b, frames, sd):
+        raise SystemExit(f"{base_name} is not cached; run challenger-compare first (this command never trains)")
+    df = challenger.baseline_frame(frames)
+    ctx = ["wind_last", "gust_last", "snow_60", "hrrr_csnow_max_3h"]
+    extra = pd.concat([frames[w][[c for c in ctx if c in frames[w]]] for w in sorted(frames)], ignore_index=True)
+    df = pd.concat([df.reset_index(drop=True), extra.reset_index(drop=True)], axis=1)
+    o = challenger.oof_predictions(b, frames, sd, log=lambda *_: None)
+    df["model"] = o[f"p{horizon}"].to_numpy()
+    m = methods(horizon=horizon)
+    cat = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
+    cat = cat[cat["winter"].isin(challenger.DEV_WINTERS)]
+    return df, m, cat
+
+
+def cmd_dev_diag(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: false-alarm breakdown, economic value, noise ceiling
+    from . import devdiag as dd
+    df, m, cat = _diag_frame(a.base, a.horizon)
+    cols = {"model": "model"}
+    for k in ("ssp", "hrrr_vis", "persistence"):
+        if k in m:
+            cols[k] = m[k]
+    res = {"run_utc": datetime.now(timezone.utc).isoformat(), "base": a.base, "horizon": a.horizon,
+           "fa_breakdown": {mult: dd.fa_breakdown(df, "model", a.horizon, cat, alarm_mult=mult) for mult in (5.0, 10.0, 20.0)},
+           "ap_ceiling_table": dd.ceiling_table(),
+           "relative_value": dd.relative_value(df.dropna(subset=list(cols.values())), cols, a.horizon, n_boot=a.n_boot)}
+    out = config.RESULTS / "challengers" / f"diag_{a.base.replace('@', 'at').replace('#', 's')}_{a.horizon}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps({"fa_breakdown_10x": res["fa_breakdown"][10.0], "ap_ceiling_table": res["ap_ceiling_table"]},
+                     indent=1, default=str))
+    print(f"-> {out}")
+
+
+def cmd_review_queue(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: blind queue for a HUMAN label review (never relabels)
+    from . import devdiag as dd
+    df, _, cat = _diag_frame(a.base, a.horizon)
+    q, key = dd.review_queue(df, "model", a.horizon, cat, n_each=a.n_each, seed=a.seed)
+    d = config.INTERIM / "review_queue"
+    d.mkdir(parents=True, exist_ok=True)
+    q.to_csv(d / "queue.csv", index=False)
+    key.to_csv(d / "key_DO_NOT_OPEN_BEFORE_REVIEW.csv", index=False)
+    print(f"{len(q)} rows -> {d / 'queue.csv'} (strata and scores in the key file; open it only after reviewing)")
+
+
+
+def cmd_synth_truth(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: plant a known hazard on development inputs, test recovery
+    from . import challenger, synthtruth as st
+    frames = challenger.load_frames()
+    fns = {n: challenger.CANDIDATES[n] for n in a.models.split(",")}
+    res = st.run(frames, fns, rate_mults=tuple(float(x) for x in a.mults.split(",")), seed=a.seed)
+    res["run_utc"] = datetime.now(timezone.utc).isoformat()
+    out = config.RESULTS / "challengers" / f"synth_truth_seed{a.seed}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(f"-> {out}")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1032,6 +1098,16 @@ def main(argv=None):
     p = sub.add_parser("hawkes-layer", help="Hawkes layer on a cached base model (never trains)")
     p.add_argument("--base", default="v1"); p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--n-boot-alpha", type=int, default=100); p.set_defaults(f=cmd_hawkes_layer)
+    p = sub.add_parser("dev-diag", help="false-alarm breakdown, economic value, label-noise ceiling (never trains)")
+    p.add_argument("--base", default="v1"); p.add_argument("--horizon", type=int, default=60)
+    p.add_argument("--n-boot", type=int, default=200); p.set_defaults(f=cmd_dev_diag)
+    p = sub.add_parser("review-queue", help="blind list of suspect labels for a human review (never relabels)")
+    p.add_argument("--base", default="v1"); p.add_argument("--horizon", type=int, default=60)
+    p.add_argument("--n-each", type=int, default=30); p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(f=cmd_review_queue)
+    p = sub.add_parser("synth-truth", help="plant a known hazard on development inputs; can each model recover it?")
+    p.add_argument("--models", default="v1,spline_ssp,spline_flat,lgbm_tuned"); p.add_argument("--mults", default="1,3,10")
+    p.add_argument("--seed", type=int, default=0); p.set_defaults(f=cmd_synth_truth)
     a = ap.parse_args(argv)
     a.f(a)
 

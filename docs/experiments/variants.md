@@ -132,3 +132,34 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli hawkes-layer --base v1
   ```
+
+---
+
+## V7. Diagnostics that need no fitting (round-1 ranks 2, 4, 5, 6) and the synthetic-truth test (round-1 rank 1)
+
+- **Modules:** `src/squallnet/devdiag.py` and `src/squallnet/synthtruth.py`. **Tests:** `tests/test_devdiag.py` and `tests/test_synthtruth.py`.
+- **False-alarm breakdown (`dev-diag`):** at alarm rates of 5×, 10× and 20× the event rate, it reports:
+  - the share of false alarms that are near misses, by catalog class;
+  - the share matching a blowing-snow proxy (wind ≥ 20 kt or gust ≥ 30 kt, no snow reported, HRRR no snow);
+  - the share on the top five days.
+  This decides whether the label-changing track (ordinal targets or a multiclass target) is worth building. If both the near-miss and blowing-snow shares are small, it isn't.
+- **Relative economic value, two variants:**
+  - **Actual:** act when the calibrated p ≥ cost/loss ratio.
+  - **Potential:** the best threshold for each ratio.
+  - **Why both:** actual value includes calibration error, while potential value isolates ranking. Each comes with 90% day-bootstrap bands, against SSP, HRRR visibility and persistence.
+- **Label-noise ceiling:** the AP a perfect ranker would get against labels with precision q ∈ {0.62, 0.73, 0.84} and recall r ∈ {0.5, 0.7, 0.9}, by simulation, shown beside q×r.
+- **Review queue (`review-queue`):** a blind list (IDs only) of suspect labels for a human review, with strata and scores in a separate key file under the gitignored `data/interim/review_queue/`. It never relabels anything. Any label change needs your dated notebook entry and results under both label versions.
+- **Synthetic truth (`synth-truth`):** plants a known hazard (the SSP factors plus fixed trigger effects) on the real development inputs at 1×, 3× and 10× the real event rate, then reports each model's AP against the oracle's and the correlation of its learned curves with the planted ones.
+  - **Variant pair:** the spline hazard with the SSP start, against v1's monotone nets and the flat-start spline.
+  - **Why it's feasible:** it uses the same fits as a normal comparison, at the 3 rates. Run v1 and the splines overnight; LightGBM takes minutes.
+  - **Reading:** curves recovered at 3–10× but not at 1× means the problem is mainly too little data. Curves never recovered means the model's parameterisation is at fault.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli dev-diag --base v1 --horizon 60
+  ```
+  ```powershell
+  & $py -m squallnet.cli review-queue --base v1
+  ```
+  ```powershell
+  & $py -m squallnet.cli synth-truth --models "v1,spline_ssp,spline_flat,lgbm_tuned" --mults 1,3,10
+  ```
