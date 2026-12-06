@@ -801,6 +801,35 @@ def cmd_dev_pair(a):
     print(json.dumps(res, indent=1, default=str))
 
 
+
+def cmd_hybrid_stack(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: stack cached members, compare with the first member
+    from . import challenger, devstats as ds, hybrid
+    from .evaluate import average_precision
+    ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
+    if a.frailty and ext != "unfiltered":
+        raise SystemExit("--frailty needs --extended unfiltered (leak-free regime columns)")
+    frames = challenger.load_frames(extended=ext)
+    names = a.names.split(",")
+    raw = {n: hybrid.cached_fold_raw(n, frames) for n in names}
+    oof, params = hybrid.stack_oof(raw, frames, a.kind, meta_fn=hybrid.day_context if a.frailty else None)
+    b0, sd0 = challenger._parse(names[0])
+    ref = challenger.oof_predictions(b0, frames, sd0, log=lambda *_: None)
+    res = {"run_utc": datetime.now(timezone.utc).isoformat(), "members": names, "kind": a.kind, "frailty": a.frailty,
+           "extended": a.extended, "params_per_fold": params, "horizons": {}}
+    for h in (60, 180):
+        y, w = oof[f"y_{h}"].to_numpy(bool), oof["weight"].to_numpy(float)
+        day = pd.to_datetime(oof["issue"], utc=True).dt.normalize()
+        res["horizons"][str(h)] = {"ap_stack": average_precision(oof[f"p{h}"].to_numpy(), y, w),
+                                   "ap_first_member": average_precision(ref[f"p{h}"].to_numpy(), y, w),
+                                   "stack_minus_first": ds.block_bootstrap_diff(y, w, oof[f"p{h}"], ref[f"p{h}"], day,
+                                                                                n_boot=a.n_boot)}
+    out = config.RESULTS / "challengers" / f"stack_{a.tag}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps(res["horizons"], indent=1, default=str))
+    print(f"-> {out}")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -957,6 +986,12 @@ def main(argv=None):
         if nm == "dev-power":
             p.add_argument("--event-days", default="17,34,51,85"); p.add_argument("--n-sim", type=int, default=200)
             p.add_argument("--seed", type=int, default=0)
+    p = sub.add_parser("hybrid-stack", help="stack cached challenger members (no refits)")
+    p.add_argument("--names", required=True); p.add_argument("--kind", required=True,
+                                                             choices=["linear_platt", "logit_pool", "logistic_stack"])
+    p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="none")
+    p.add_argument("--frailty", action="store_true"); p.add_argument("--n-boot", type=int, default=1000)
+    p.add_argument("--tag", required=True); p.set_defaults(f=cmd_hybrid_stack)
     a = ap.parse_args(argv)
     a.f(a)
 

@@ -255,6 +255,37 @@ ROUND3 = {
 CANDIDATES.update(ROUND3)
 ROUND3_FAMILY = ("lgbm_x", "lgbm_mono_x", "lgbm_aux_x", "v3@3")   # lgbm_add_x is a diagnostic
 
+# ---------- hybrids (round-2 plan step 3) -------------------------------------
+# AI-assisted (Claude), 2026-12-06, see ai_log.md and docs/experiments/variants.md V3.
+# Base inputs only (no extended columns), so no regime-row leak. hybrid.py is
+# hashed into the cache key.
+def _hyb(offset: str):
+    def fit_fn(train, valid, seed):
+        from .hybrid import PhysicsOffsetGBM
+        return PhysicsOffsetGBM(seed=seed, offset=offset).fit(train, valid)
+    fit_fn._extra_code = ("hybrid.py",)
+    fit_fn._opts = {"kind": "physics_offset_gbm", "offset": offset}
+    return fit_fn
+
+
+HYBRIDS = {"hyb_offset_ssp": _hyb("ssp"), "hyb_offset_v1": _hyb("v1")}
+CANDIDATES.update(HYBRIDS)
+
+
+# Spline hazard (round-2 plan step 2; docs/experiments/variants.md V4). Base inputs only.
+def _spl(init: str):
+    def fit_fn(train, valid, seed):
+        from .splinehazard import SplineConfig, fit_spline
+        return fit_spline(train, valid, replace(SplineConfig(seed=seed, init=init), **{
+            k: v for k, v in CFG_OVERRIDES.items() if k in SplineConfig.__dataclass_fields__}), log=lambda *_: None)
+    fit_fn._extra_code = ("splinehazard.py",)
+    fit_fn._opts = {"kind": "spline_hazard", "init": init}
+    return fit_fn
+
+
+SPLINES = {"spline_ssp": _spl("ssp"), "spline_flat": _spl("flat")}
+CANDIDATES.update(SPLINES)
+
 # ---------- running ---------------------------------------------------------
 def load_frames(winters=DEV_WINTERS, extended: bool = False) -> dict:
     """Development feature frames. extended=True joins the round-3 columns of

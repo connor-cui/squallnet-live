@@ -4,6 +4,7 @@ project in a temp folder (no network; fake files stand in for IEM, Colab and
 the live feeds). Slow, so it runs only with:  $env:REHEARSAL = "1"
 """
 import gzip
+import zlib
 import json
 import os
 from datetime import datetime, timezone
@@ -39,11 +40,15 @@ def project(tmp_path, monkeypatch):
 
 
 def squall_times(winter, station, n=4, seed=0):
-    rng = np.random.default_rng(abs(hash((winter, station))) % 2**32 + seed)
+    # stable across processes (str hash is salted per process); 2026-12-06
+    rng = np.random.default_rng(zlib.crc32(f"{winter}-{station}".encode()) + seed)
     month = pd.Timestamp(f"{winter + 1}-01-01", tz="UTC") if winter != 2026 else pd.Timestamp("2026-12-01", tz="UTC")
     lo = 16 if winter == 2026 else 2          # live winter: after the Dec 15 freeze
     days = sorted(rng.choice(np.arange(lo, 27), size=n, replace=False))
-    return month, [month + pd.Timedelta(days=int(d), hours=int(rng.integers(4, 18))) for d in days]
+    # onsets at any minute (2026-12-06): on the hour they were always 40 min after an HH:20 issue,
+    # so the 30-min horizon had no positives and Platt calibration could not fit
+    return month, [month + pd.Timedelta(days=int(d), hours=int(rng.integers(4, 18)),
+                                        minutes=int(rng.integers(0, 60))) for d in days]
 
 
 def write_onemin(winter, raw_dir):
@@ -180,6 +185,10 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     f20 = pd.read_parquet(pipeline.features_path(2020))
     assert f20["y_60"].sum() > 0 and f20["dpres_60"].notna().mean() > 0.9 and f20["ssp_max_1h"].notna().all()
 
+    # every training/calibration winter needs onsets at every horizon, or Platt cannot fit (2026-12-06)
+    pos = {w: {h: int(pd.read_parquet(pipeline.features_path(w))[f"y_{h}"].sum()) for h in (30, 60, 120, 180)}
+           for w in (2020, 2021, 2022, 2023)}
+    assert all(v > 0 for d in pos.values() for v in d.values()), pos
     from squallnet import model as model_mod
     monkeypatch.setattr(model_mod.ModelConfig, "__init__.__defaults__", None, raising=False)
     info = pipeline.train_all(cfg=model_mod.ModelConfig(epochs=40, patience=8), log=lambda *_: None)

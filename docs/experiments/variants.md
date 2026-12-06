@@ -50,3 +50,54 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   & $py -m squallnet.cli dev-power --a v1 --b ssp --horizon 60 --event-days 17,34,51,85
   ```
   `dev-power` also runs a null version: it swaps the two models at random within each day. That version's rejection rate should come out near 0.05; if it doesn't, the test itself is miscalibrated.
+
+---
+
+## V3. Physics-offset LightGBM: fixed SSP prior offset, or cross-fitted v1 offset (plan step 3)
+
+- **Module:** `src/squallnet/hybrid.py` (`PhysicsOffsetGBM`). **Tests:** `tests/test_hybrid.py`. **Candidates:** `hyb_offset_ssp`, `hyb_offset_v1` in `src/squallnet/challenger.py`.
+- **Shared idea:** LightGBM starts from a physics forecast's log-odds (`init_score`) and learns only a correction from the trigger inputs. It never sees the four SSP ingredients, so the physics part keeps them. At this base rate `exp(correction)` reads as a hazard ratio on the physics forecast. Base inputs only, so the regime-row leak doesn't apply.
+- **Variant A, `ssp` offset:** a fixed prior, logistic in log(1+SSP) and 1{SSP>0}, with slopes ≥ 0. Three parameters per horizon, so no cross-fitting is needed. Minutes per fold.
+- **Variant B, `v1` offset:** the frozen recipe's hazard, cross-fitted by winter on training rows (no winter is scored by a v1 trained on it; the test checks this). One v1 fit per training winter plus one, about 2.3 h per seed for five folds.
+- **Why both are feasible:** A tests whether the published physics alone is a good enough base for boosting. B tests whether the learned physics is a better base. A runs on the laptop in minutes; B runs overnight or on Colab. The falsifiable check for either: within-day permutation of the trigger inputs should erase the correction's gain (if it doesn't, the gain isn't coming from the triggers).
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "hyb_offset_ssp,lgbm_tuned" --extended none --seeds 0,1,2 --n-boot 2000 --tag hyb_offset_ssp_s3
+  ```
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "hyb_offset_v1" --extended none --seeds 0,1,2 --n-boot 2000 --tag hyb_offset_v1_s3
+  ```
+
+---
+
+## V4. Spline hazard: SSP-factor start, or flat start (plan step 2)
+
+- **Module:** `src/squallnet/splinehazard.py`. **Tests:** `tests/test_splinehazard.py`. **Candidates:** `spline_ssp`, `spline_flat`.
+- **Shared idea:** v1's structure, but each ingredient curve is a sum of fixed monotone I-spline basis functions with non-negative weights. That makes the curves monotone by construction, and they can't collapse onto 1–3 saturated tanh units the way v1's nets did.
+- **Variant A, `ssp` start:** each curve starts at the log of its own factor in the SSP formula (for example, the RH curve starts at log((RH−60)/15)).
+- **Variant B, `flat` start:** curves start flat, as v1 does.
+- **Why both are feasible:** both cost about one v1 fit per fold and seed (CPU; overnight for 3 seeds × 5 folds). Comparing them tests physics-guided initialization, which Willard et al. 2022 call under-explored. Mechanism checks that don't need AP: `effective_basis()` above 3 for each curve; across 5 seeds, curve bands at most half as wide as v1's; held-out log-likelihood ≥ v1 in most folds.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "spline_ssp,spline_flat,v1@3" --extended none --seeds 0,1,2 --n-boot 2000 --tag spline_s3
+  ```
+
+---
+
+## V5. Stacks from cached predictions: linear pool + Platt, logit pool, or logistic stack; with or without day frailty (plan steps 1 and 8)
+
+- **Module:** `src/squallnet/hybrid.py` (`fit_stack`, `stack_oof`, `day_context`). **Tests:** `tests/test_hybrid.py`. **Command:** `hybrid-stack`.
+- **How it works:** for each fold, the stack is fitted on the validation winter's cached raw predictions and applied to the test winter. No model is refitted, so each run takes minutes.
+- **Three combiners:**
+  - `linear_platt`: the existing blend's recipe, kept as the reference.
+  - `logit_pool`: one weight on the two members' logits.
+  - `logistic_stack`: non-negative member slopes, and the stack itself calibrates.
+- **Frailty on or off:** with `--frailty`, the stack also gets day-context meta-features known at issue time: the share of stations reporting snow with visibility ≤ 1 mi over the previous 6 hours, against the share HRRR expected to snow. These come only from the leak-free regime columns (`--extended unfiltered`), and a test checks they never use the current or later issues.
+- **Why all are feasible:** each is a few parameters fitted on a validation winter with 35–61 weighted onsets. That's few enough parameters to avoid overfitting, and they cost minutes. Comparing frailty on and off is the direct test of whether "how the day is going" reduces the storm-day false-alarm cluster: the falsifier is a frailty slope with an interval that includes 0, or no fall in the late-day false-alarm share.
+- **Test (Connor), after the members are cached:**
+  ```powershell
+  foreach ($k in "linear_platt","logit_pool","logistic_stack") { & $py -m squallnet.cli hybrid-stack --names "v1,lgbm_tuned" --kind $k --tag "v1_tuned_$k" }
+  ```
+  ```powershell
+  & $py -m squallnet.cli hybrid-stack --names "v1,lgbm_tuned" --kind logistic_stack --extended unfiltered --frailty --tag v1_tuned_stack_frailty
+  ```
