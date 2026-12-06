@@ -101,3 +101,45 @@ The Python files written outside the repo also matter, because results came from
 | Challenger margin and Holm families | m = max(0.005, seed noise); families of 6, 5, 1, 4 | `results/challengers/protocol.md:38,57,79,99,120-121` | Claude |
 | Live start date | First run 2026-12-02; season counted from the freeze time 2026-12-02T05:17:35Z (`season.py:181`); `README.md:115` says 2026-12-15 | as cited | **Unknown**; no live analysis window committed (`results/method_critique_2026-12-02.md:41`) |
 | G3 dry run replaced by a one-hour smoke test | — | `docs/stages.md:121,123,165`; `756b533` | **Unknown**; no decision recorded |
+
+## Addendum, 2026-12-06 (later the same day): experiment code session
+
+AI-assisted (Claude), 2026-12-06. Connor's request: "do what's best for this project and work until precisely 12:00 at noon … make every decision yourself … commit to github at every stage and make the private repo if it doesn't already exist … don't be scared to just try both". The rows below follow the same rules as the tables above.
+
+**Work items**
+
+| Item | Date | Who ran it | Who decided | Reported numbers that depend on it |
+|---|---|---|---|---|
+| Two deep-research reports (audit and literature review; method combinations and new methods) | 2026-12-06 (`050a074`) | Claude and research subagents | Connor's request | None (advice) |
+| Private GitHub repo `connor-cui/squallnet-live-private` created, Actions disabled, all of `main` and both tags pushed; the public repo was not changed | 2026-12-06 | Claude | Connor asked for a private repo; Claude chose a separate repo over making the public one private (the live job's Actions minutes, and not publishing the ISEF files) | — |
+| Experiment code (below), tests on made-up data only | 2026-12-06 (`a362db5` onwards) | Claude | Delegated ("make every decision yourself") | None: no real-data run was made. Every number from this code must come from Connor's runs (`docs/experiments/run_sheet.md`) |
+| Dress rehearsal fixed (fake world only) | 2026-12-06 | Claude | Delegated | — |
+| `.claude/settings.json` deny rules for the sealed data | 2026-12-06 | Claude | Delegated; it was on Connor's to-do list | — |
+
+**Code (all AI-written, marker on line 1, `ai_log.md` rows dated 2026-12-06)**
+
+| Files | What |
+|---|---|
+| `src/squallnet/features_xn.py`, `tests/test_features_xn.py` | Leak-free regime columns (fixes the round-3 row-filter leak) |
+| `src/squallnet/devstats.py`, `tests/test_devstats.py` | Ledger, permutation test, HAC Diebold–Mariano, BCa, power simulation, winner's curse |
+| `src/squallnet/hybrid.py`, `tests/test_hybrid.py` | Physics-offset LightGBM, stacks, day frailty |
+| `src/squallnet/splinehazard.py`, `tests/test_splinehazard.py` | I-spline hazard (SSP or flat start) |
+| `src/squallnet/newfeatures.py`, `tests/test_newfeatures.py` | Travel-time arrivals, station-network lift, lagged HRRR |
+| `src/squallnet/hawkes.py`, `tests/test_hawkes.py` | Self-exciting layer |
+| `src/squallnet/devdiag.py`, `tests/test_devdiag.py` | False-alarm breakdown, economic value, noise ceiling, review queue |
+| `src/squallnet/synthtruth.py`, `tests/test_synthtruth.py` | Synthetic-truth recovery test |
+| `src/squallnet/transfer.py`, `tests/test_transfer.py` | Forward-chaining folds, region transfer |
+| `tests/test_colab_exp.py`, `notebooks/experiments_colab.ipynb`, `scripts/make_experiments_notebook.py` | Colab route |
+| Changes in `challenger.py`, `cli.py`, `season.py`, `colab.py`, `tests/test_season.py`, `tests/test_rehearsal.py`, `README.md` | Cache keys, commands, scorer provenance, rehearsal fixes |
+| `scripts/archive/*.py` | Copies of the scratch scripts listed above (the previous paragraph's list), now in git unchanged |
+
+None of the twelve frozen code files (`live.CODE_FILES`) was changed.
+
+**Decisions Claude made in this session (delegated)**
+
+| Decision | Recorded at |
+|---|---|
+| Separate private repo instead of making the public one private | this table; `ai_log.md` |
+| Build both variants wherever the better choice was unclear, and test each | `docs/experiments/variants.md` V1–V8 |
+| Keep `features_x.py` unchanged and version the cache key, so old round-3 results stay identifiable | `src/squallnet/features_xn.py:1-35` |
+| Not to run any real-data fit or scoring (the authorship rules restored this morning say Connor runs them) | `docs/experiments/run_sheet.md` |

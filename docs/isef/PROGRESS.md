@@ -34,3 +34,24 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 - Citation fixes listed in `citation_check.md` (files read-only this session).
 - Dated corrections for files that credit Connor with work Claude did (`compliance_audit.md` item 18), the README holdout command (`--warnings`), and the hard-coded caption in `src/squallnet/season.py:362`.
 - Two local research files contain a Windows username path and are now gitignored; the public file `docs/research/audit2_squallnet.md:5` still has one (question 5).
+
+## Update, 2026-12-06 (later): follow-ups closed in the experiment code session
+
+AI-assisted (Claude), 2026-12-06. The entries above are left as they were.
+
+- **Dress rehearsal:** passes end to end (`REHEARSAL=1`, 1 passed). Three fixes, all to the test's fake world:
+  - `lake-tasks` now gets the fake lakes file;
+  - fake onsets fall at random minutes, because on the hour the 30-min horizon had no positives;
+  - the fake HRRR rows gained the neighbourhood columns.
+
+  The holdout scorer's code path, in rehearsal mode, has now run on made-up data.
+- **Deny rules:** `.claude/settings.json` now exists. It blocks Claude's file tools from `data/holdout_2025_26/` and `live/log*`, and blocks git commands that show the `live-data` branch. It does **not** deny `git push`, because Connor asked on 2026-12-06 for a push to the new private repo at every stage. Add `"Bash(git push:*)"` to the deny list once that's no longer wanted.
+- **`compare_round3.json`:** committed (`a362db5`) as the record of the old run, whose regime columns had the row-filter leak. Not cited.
+- **README holdout command:** includes `--warnings` (`c907e9e`).
+- **Scratch scripts behind earlier results:** copied into `scripts/archive/`.
+- **Still open:**
+  - the scratch worktree `D:\claude\scratch\wt_rehearsal_check` (deleting needs your OK);
+  - the dated corrections for files that credit Connor (`compliance_audit.md` item 18);
+  - the `season.py:362` caption;
+  - the citation fixes in `citation_check.md`;
+  - the username path in `docs/research/audit2_squallnet.md:5` (Q5).
