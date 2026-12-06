@@ -71,3 +71,9 @@ def test_sealed_winters_refused():
     df["winter"] = 2025
     with pytest.raises(ValueError):
         dd.fa_breakdown(df, "good", 60, _catalog(df))
+
+
+def test_actual_value_only_for_calibrated_columns():
+    df = _frame()
+    r = dd.relative_value(df, {"good": "good", "clim": "clim"}, 60, n_boot=5, calibrated={"good"})
+    assert "actual" in r["methods"]["good"] and "actual" not in r["methods"]["clim"]

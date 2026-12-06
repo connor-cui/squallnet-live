@@ -87,9 +87,13 @@ def ledger(results_dir: Path | None = None) -> pd.DataFrame:
     for f in sorted(glob.glob(str(d / "compare_*.json"))):
         r = json.loads(Path(f).read_text())
         B = int(r.get("n_boot") or 0)
+        cands = set(r.get("candidates") or [])          # only real candidates, not the baseline methods
+        leak_free = (r.get("frame_versions") or {}).get("x_version") is not None
         for h, hv in (r.get("horizons") or {}).items():
             for name, v in (hv.get("pooled") or {}).items():
                 if not isinstance(v, dict) or "p_one_sided_better" not in v or name == r.get("reference"):
+                    continue
+                if cands and name not in cands:
                     continue
                 ci = v.get("minus_reference_ci95") or [np.nan, np.nan]
                 rows.append({"file": Path(f).name, "run_utc": r.get("run_utc"), "decision_run": bool(r.get("decision_run")),
@@ -98,7 +102,8 @@ def ledger(results_dir: Path | None = None) -> pd.DataFrame:
                              "ci_low": ci[0], "ci_high": ci[1], "n_boot": B,
                              "p_one_sided": _p_plus_one(v["p_one_sided_better"], B) if B else v["p_one_sided_better"],
                              "folds_won": v.get("folds_won"),
-                             "extended_inputs_regime_leak": name.split("@")[0].split("#")[0].endswith(EXTENDED_SUFFIXES)})
+                             "extended_inputs_regime_leak": name.split("@")[0].split("#")[0].endswith(EXTENDED_SUFFIXES)
+                             and not leak_free})
     t = pd.DataFrame(rows)
     if t.empty:
         return t
@@ -204,7 +209,9 @@ def block_bootstrap_diff(y, w, a, b, day, n_boot: int = 1000, seed: int = 0) -> 
     lo, hi = np.nanquantile(boot, [0.025, 0.975])
     return {"diff": float(point), "percentile_ci95": [float(lo), float(hi)],
             "bca_ci95": list(bca_interval(point, boot, jack)),
-            "p_one_sided": float((np.sum(boot <= 0) + 1.0) / (n_boot + 1.0)), "n_days": int(nd)}
+            # resamples without positives give NaN; p counts finite replicates only (review 2026-12-06)
+            "p_one_sided": float((np.sum(boot[np.isfinite(boot)] <= 0) + 1.0) / (np.isfinite(boot).sum() + 1.0)),
+            "n_days": int(nd), "n_boot_finite": int(np.isfinite(boot).sum())}
 
 
 # ---------- power --------------------------------------------------------------
@@ -219,6 +226,8 @@ def power_by_resampling(df: pd.DataFrame, a_col: str, b_col: str, y_col: str = "
     per day first, so the rejection rate estimates the test's false-positive
     rate (it should be near alpha)."""
     _guard_frame(df)
+    if n_boot < 1:
+        raise ValueError("power_by_resampling needs n_boot >= 1")
     d = df[[a_col, b_col, y_col, w_col, day_col, event_col]].copy()
     codes = _day_codes(d[day_col])
     d["_day"] = codes
@@ -242,8 +251,7 @@ def power_by_resampling(df: pd.DataFrame, a_col: str, b_col: str, y_col: str = "
             if null:
                 f = (rng.random(len(pick)) < 0.5)[day_ids]
                 a, b = np.where(f, b, a), np.where(f, a, b)
-            r = block_bootstrap_diff(Y[ix], Wt[ix], a, b, day_ids, n_boot=n_boot,
-                                     seed=int(rng.integers(1 << 31))) if n_boot else None
+            r = block_bootstrap_diff(Y[ix], Wt[ix], a, b, day_ids, n_boot=n_boot, seed=int(rng.integers(1 << 31)))
             diffs.append(r["diff"])
             rej += r["p_one_sided"] <= alpha
         out.append({"event_days": k, "rejection_rate": rej / n_sim, "mean_diff": float(np.mean(diffs)),

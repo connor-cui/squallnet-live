@@ -97,3 +97,23 @@ def test_winners_curse_tools():
     b = ds.best_of_k_bias(0.02, 4)
     assert 0.015 < b < 0.025                                             # E[max of 4 N(0,1)] ~ 1.03
     assert ds.best_of_k_bias(0.02, 4, rho=0.9) < b
+
+
+def test_ledger_skips_baselines_and_respects_leak_free_runs(tmp_path):
+    base = {"pooled": {"v1": {"ap": 0.04},
+                       "lgbm_aux_x": {"ap": 0.07, "minus_reference": 0.03, "p_one_sided_better": 0.01},
+                       "ssp": {"ap": 0.006, "minus_reference": -0.03, "p_one_sided_better": 1.0}}}
+    old = {"reference": "v1", "n_boot": 100, "candidates": ["v1", "lgbm_aux_x"], "horizons": {"60": base}}
+    new = dict(old, frame_versions={"x_version": "regime-unfiltered-v1", "new_version": None})
+    (tmp_path / "compare_old.json").write_text(json.dumps(old))
+    (tmp_path / "compare_new.json").write_text(json.dumps(new))
+    t = ds.ledger(tmp_path)
+    assert set(t.candidate) == {"lgbm_aux_x"}                     # the ssp baseline row is not a test
+    flags = dict(zip(t.file, t.extended_inputs_regime_leak))
+    assert flags["compare_old.json"] and not flags["compare_new.json"]
+
+
+def test_power_refuses_zero_resamples():
+    df = _toy(n_days=10)
+    with pytest.raises(ValueError):
+        ds.power_by_resampling(df, "a", "b", day_col="day", event_days=(3,), n_sim=1, n_boot=0)

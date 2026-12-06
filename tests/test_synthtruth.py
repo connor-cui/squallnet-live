@@ -41,3 +41,12 @@ def test_run_reports_oracle_models_and_curves():
         assert 0 <= m["ap_60"] <= 1
         assert set(m["curve_corr_mean"]) == {"instability", "rh_0_2km", "wind_0_2km", "tw2_c"}
     assert x["models"]["spline"]["curve_corr_mean"]["rh_0_2km"] > 0.5        # SSP start + planted SSP curve
+
+
+def test_plant_uses_pooled_medians_and_planted_event_days():
+    fr = _frames(2000)
+    fr[2021].loc[fr[2021].index[:50], "rh_0_2km"] = np.nan
+    pf, _ = st.plant(fr, rate_mult=3.0, seed=0)
+    for w, d in pf.items():
+        day = pd.to_datetime(d["issue"], utc=True).dt.normalize()
+        assert (d.groupby(day)["event_day"].first() == d.groupby(day)["y_180"].max().astype(bool)).all()

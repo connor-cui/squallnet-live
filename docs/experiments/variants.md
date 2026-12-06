@@ -235,3 +235,26 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
 - **Already covered without changing the label:** `spline_aux` (V9) uses every catalogued collapse as an auxiliary signal. That's most of what an ordinal target would add.
 - **Can't be built from current data:** a "blowing snow" class, because the catalog has no such label (its classes are squall, synoptic, lake effect, broad echo, warm, no echo, radar missing, other). A multiclass model would first need a labelling rule, and labelling rules are yours to define.
 - **On the plan's cut list:** "weak-supervision labels" (one-sided smoothing of doubtful positives belongs there).
+
+---
+
+## Code review fixes, 2026-12-06 (later)
+
+An independent review of today's code (`git diff 050a074..` on `src` and `tests`) found no look-ahead leakage, no holdout-safety hole and no silent reuse of stale cached predictions. It did find the following, all now fixed with tests:
+
+1. **Cache keys:**
+   - **The bug:** the corrected and new-feature frames changed the cache key of *every* candidate, v1 included. So `dev-diag`, `hybrid-stack` and `hawkes-layer` would have found no cached v1 after a `challenger-compare` on those frames, and v1 would have been refitted.
+   - **The fix:** only recipes that read those columns (`_uses_extra`: round-3 and `*_new`) have them in their key. A test checks v1 gets one key on all three frame types, and the existing cached v1, `lgbm_tuned` and `lgbm_aux_x` fits are still found.
+2. **Memory:** the frame-hash memo held every frame forever, which could exhaust memory during region transfer. It now uses weak references.
+3. **Forward folds:** recipes that cross-fit by winter can't run on the first forward fold, which has one training winter. They're now recorded as skipped instead of aborting the run.
+4. **Economic value:** "actual" value is reported only for calibrated probabilities (the model). Raw baseline scores get "potential" value only.
+5. **Recipe hashes:** they now cover `thermo.py` (SSP prior) and the v1 recipe used by `hyb_offset_v1`.
+6. **Station-z rescaling:** `--rescale station_z` refuses recipes that apply the SSP formula to raw units.
+7. **The ledger:**
+   - it counts only real candidates, not the baseline methods in each compare file;
+   - it no longer flags leak-free runs as leaky. `compare` now records the frame versions it used.
+8. **Synthetic truth:** fills missing ingredients with pooled medians, and sets `event_day` from the planted outcomes.
+9. **Small fixes:**
+   - the power simulation refuses `n_boot=0`;
+   - bootstrap p-values count only finite replicates;
+   - a docstring corrected.

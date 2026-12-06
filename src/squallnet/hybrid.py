@@ -257,7 +257,7 @@ def stack_oof(member_raw: dict, frames: dict, kind: str, meta_fn=None) -> tuple[
 
 # ---------- online day frailty -----------------------------------------------------
 def day_context(df: pd.DataFrame, hours: int = 6) -> np.ndarray:
-    """(n, 2) meta-features known at the issue: mean over the previous `hours`
+    """(n, 3) meta-features known at the issue: mean over the previous `hours`
     issue times (strictly before this one) of the domain share of stations
     reporting snow with visibility <= 1 mi, and of the share HRRR expected to
     snow; column 3 is their log ratio. Needs the leak-free regime columns."""

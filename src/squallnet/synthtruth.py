@@ -40,7 +40,8 @@ def true_log_hazard(df: pd.DataFrame, trigger: dict = PLANT_TRIGGER, stats: dict
     winter uses the same planted function."""
     lh = np.zeros(len(df))
     for k in INGREDIENTS:
-        x = df[k].astype(float).fillna(df[k].median()).to_numpy()
+        med = (stats or {}).get(("median", k), df[k].median())   # pooled median when given (review 2026-12-06)
+        x = df[k].astype(float).fillna(med).to_numpy()
         lh += ssp_log_factor(k, x) if k != "tw2_c" else ssp_log_factor(k, x) * 0.5   # soften the wet-bulb step
     for c, b in trigger.items():
         if c not in df:
@@ -57,6 +58,7 @@ def plant(frames: dict, rate_mult: float = 1.0, seed: int = 0, trigger: dict = P
         raise ValueError("synthetic-truth planting is for development winters only")
     pooled = pd.concat(list(frames.values()), ignore_index=True)
     stats = {c: (float(pooled[c].mean()), float(pooled[c].std())) for c in trigger if c in pooled}
+    stats.update({("median", k): float(pooled[k].median()) for k in INGREDIENTS})
     w = pooled["weight"].to_numpy(float)
     real_rate = np.average(pooled["y_60"].to_numpy(float), weights=w)    # onsets per row within 60 min
     target = min(rate_mult * real_rate, 0.2)
@@ -76,6 +78,9 @@ def plant(frames: dict, rate_mult: float = 1.0, seed: int = 0, trigger: dict = P
         for hz in HORIZONS:
             d[f"y_{hz}"] = (d["tau_min"] <= hz).astype(int)
             d[f"true_p{hz}"] = 1 - np.exp(-h * hz / 60.0)
+        if "event_day" in d:      # event days follow the planted outcomes, not the real ones
+            day = pd.to_datetime(d["issue"], utc=True).dt.normalize()
+            d["event_day"] = d.groupby(day)["y_180"].transform("max").astype(bool).to_numpy()
         out[wtr] = d
     return out, float(b0)
 

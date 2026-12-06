@@ -245,6 +245,7 @@ def _r3(kind: str, **opts):
         raise ValueError(kind)
     fit_fn._extra_code = ("model_v3.py", "features_x.py")
     fit_fn._opts = {"kind": kind, **opts}
+    fit_fn._uses_extra = True
     return fit_fn
 
 
@@ -266,8 +267,9 @@ def _hyb(offset: str):
     def fit_fn(train, valid, seed):
         from .hybrid import PhysicsOffsetGBM
         return PhysicsOffsetGBM(seed=seed, offset=offset).fit(train, valid)
-    fit_fn._extra_code = ("hybrid.py",)
+    fit_fn._extra_code = ("hybrid.py", "thermo.py")
     fit_fn._opts = {"kind": "physics_offset_gbm", "offset": offset}
+    fit_fn._extra_src = (_v1, _cfg) if offset == "v1" else ()
     return fit_fn
 
 
@@ -307,6 +309,7 @@ def _new(kind: str):
         raise ValueError(kind)
     fit_fn._extra_code = ("newfeatures.py", "splinehazard.py")
     fit_fn._opts = {"kind": f"new_{kind}"}
+    fit_fn._uses_extra = True
     return fit_fn
 
 
@@ -379,50 +382,64 @@ def _recipe_sha(fit_fn) -> str:
         h.update(json.dumps(fit_fn._opts, sort_keys=True).encode())
         for f in fit_fn._extra_code:
             h.update((here / f).read_bytes().replace(b"\r\n", b"\n"))
+    for obj in getattr(fit_fn, "_extra_src", ()):          # functions a recipe calls (2026-12-06)
+        h.update(inspect.getsource(obj).encode())
     return h.hexdigest()
 
 
+# (id(frame), extra) -> (weak reference to the frame, sha). Weak references, so
+# hashed frames are freed when no longer used (review 2026-12-06: the memo kept
+# every sub-frame of the transfer runs alive).
 _FRAME_SHA: dict = {}
 
 
-def _frame_sha(df: pd.DataFrame) -> str:
+def _frame_sha(df: pd.DataFrame, extra: bool = False) -> str:
+    """Hash of a frame for the cache key. The base hash leaves out the round-3
+    extended columns and the newfeatures columns, so a recipe that does not read
+    them (extra=False, e.g. v1) gets the same key whichever frame type it is
+    given. With extra=True (recipes flagged `_uses_extra`), the leak-free regime
+    version (attrs x_version) and the newfeatures version (attrs new_version)
+    and their columns' values join the key, so corrected or new columns never
+    reuse predictions cached from older ones; frames without those attrs (the
+    old round-3 frames) keep their old keys. AI-assisted (Claude), 2026-12-06."""
     import hashlib
-    key = id(df)
-    if key not in _FRAME_SHA or _FRAME_SHA[key][0] is not df:
-        # round-3 extended columns are derived from files already hashed into the
-        # round-3 recipes (features_x.py); the base columns identify the frame
-        from .features_x import REGIME_COLS, lead_columns
-        from .newfeatures import ALL_COLS as NEW_COLS
-        x = set(REGIME_COLS) | set(lead_columns())
-        nx = set(NEW_COLS) & set(df.columns)
-        x |= nx
-        base = df[[c for c in df.columns if c not in x]] if x & set(df.columns) else df
-        v = pd.util.hash_pandas_object(base, index=False).to_numpy()
-        h = hashlib.sha256(v.tobytes())
-        # AI-assisted (Claude), 2026-12-06, see ai_log.md: leak-free regime frames
-        # (features_xn) carry attrs["x_version"]; the version and the extended
-        # values join the key, so they never reuse predictions cached from the
-        # old filtered frames. Old frames (no attr) keep their keys unchanged.
+    import weakref
+    key = (id(df), bool(extra))
+    hit = _FRAME_SHA.get(key)
+    if hit is not None and hit[0]() is df:
+        return hit[1]
+    from .features_x import REGIME_COLS, lead_columns
+    from .newfeatures import ALL_COLS as NEW_COLS
+    x = (set(REGIME_COLS) | set(lead_columns())) & set(df.columns)
+    nx = set(NEW_COLS) & set(df.columns)
+    base = df[[c for c in df.columns if c not in (x | nx)]] if (x | nx) else df
+    h = hashlib.sha256(pd.util.hash_pandas_object(base, index=False).to_numpy().tobytes())
+    if extra:
         ver = df.attrs.get("x_version")
         if ver:
             h.update(str(ver).encode())
-            xc = sorted(x & set(df.columns))
-            if xc:
-                h.update(pd.util.hash_pandas_object(df[xc], index=False).to_numpy().tobytes())
-        # newfeatures columns (2026-12-06): excluded from the base hash so existing
-        # candidates keep their keys; their version and values join the key here
+            if x:
+                h.update(pd.util.hash_pandas_object(df[sorted(x)], index=False).to_numpy().tobytes())
         nver = df.attrs.get("new_version")
         if nver and nx:
             h.update(str(nver).encode())
             h.update(pd.util.hash_pandas_object(df[sorted(nx)], index=False).to_numpy().tobytes())
-        _FRAME_SHA[key] = (df, h.hexdigest())
-    return _FRAME_SHA[key][1]
+    sha = h.hexdigest()
+    try:
+        _FRAME_SHA[key] = (weakref.ref(df), sha)
+    except TypeError:                 # not weak-referenceable: just don't memoise
+        pass
+    if len(_FRAME_SHA) > 512:
+        for kk in [kk for kk, (r, _) in _FRAME_SHA.items() if r() is None]:
+            del _FRAME_SHA[kk]
+    return sha
 
 
 def _cache_path(name, fold: dict, seed: int, frames: dict, fit_fn) -> Path:
     import hashlib
+    extra = bool(getattr(fit_fn, "_uses_extra", False))
     meta = {"name": name, "fold": fold, "seed": seed, "recipe": _recipe_sha(fit_fn),
-            "frames": {w: _frame_sha(frames[w]) for w in [fold["test"], fold["valid"]] + list(fold["train"])}}
+            "frames": {w: _frame_sha(frames[w], extra) for w in [fold["test"], fold["valid"]] + list(fold["train"])}}
     key = hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()[:16]
     return CACHE / f"{name}_test{fold['test']}_seed{seed}_{key}.parquet"
 
@@ -603,7 +620,10 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
     res = {"run_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "protocol": "results/challengers/protocol.md", "decision_run": decision_run,
            "winters": sorted(frames), "folds": fold_plan(sorted(frames)), "seeds": list(seeds),
-           "reference": reference, "candidates": names, "n_boot": n_boot, "horizons": {}}
+           "reference": reference, "candidates": names, "n_boot": n_boot, "horizons": {},
+           # which frame versions were used (2026-12-06): x_version set = leak-free regime columns
+           "frame_versions": {k: next((d.attrs.get(k) for d in frames.values() if d.attrs.get(k)), None)
+                              for k in ("x_version", "new_version")}}
     if family is not None:
         res["family"] = list(family)
     for h in horizons:

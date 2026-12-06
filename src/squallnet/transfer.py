@@ -115,7 +115,12 @@ def forward_compare(names, frames: dict, seeds=(0,), fit_fns: dict | None = None
     plan = forward_plan(frames)
     res = {"plan": plan, "models": {}}
     for n in names:
-        o = fit_plan(n, frames, plan, seeds, fit_fn=(fit_fns or {}).get(n), log=log)
+        try:
+            o = fit_plan(n, frames, plan, seeds, fit_fn=(fit_fns or {}).get(n), log=log)
+        except ValueError as e:      # e.g. recipes cross-fitted by winter need >= 2 training winters (review 2026-12-06)
+            res["models"][n] = {"skipped": str(e)}
+            log(f"{n} skipped: {e}")
+            continue
         y60, y180, w = o["y_60"].to_numpy(bool), o["y_180"].to_numpy(bool), o["weight"].to_numpy(float)
         res["models"][n] = {"ap_60": average_precision(o["p60"].to_numpy(), y60, w),
                             "ap_180": average_precision(o["p180"].to_numpy(), y180, w),
@@ -128,7 +133,13 @@ def forward_compare(names, frames: dict, seeds=(0,), fit_fns: dict | None = None
 def region_transfer(names, frames: dict, seeds=(0,), regions: list | None = None, rescale: str | None = None,
                     fit_fns: dict | None = None, stations: pd.DataFrame | None = None, log=print) -> dict:
     """In-region vs out-of-region AP on each region's stations (leave-one-winter-out)."""
-    from .challenger import fold_plan
+    from .challenger import CANDIDATES, fold_plan
+    if rescale == "station_z":
+        # recipes that apply the SSP formula to raw units break on z-scored inputs (review 2026-12-06)
+        for n in names:
+            o = getattr((fit_fns or {}).get(n) or CANDIDATES.get(n), "_opts", {}) or {}
+            if o.get("offset") == "ssp" or o.get("init") == "ssp" or str(o.get("kind", "")).startswith(("spline_", "new_spline")):
+                raise ValueError(f"{n} reads ingredient units physically (SSP formula); not valid with rescale=station_z")
     reg = station_regions(stations)
     regions = regions or sorted(set(reg.values()) - {"other"})
     plan = fold_plan(sorted(frames))

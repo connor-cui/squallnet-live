@@ -120,11 +120,12 @@ def test_new_columns_do_not_change_existing_cache_keys_but_key_new_ones():
     d3 = d2.copy()
     d3.attrs = dict(d2.attrs)
     d3["up_tt_n_0_30"] = 5.0
-    assert challenger._frame_sha(d2) != k_old                   # new columns are in the key ...
-    assert challenger._frame_sha(d3) != challenger._frame_sha(d2)
+    assert challenger._frame_sha(d2, extra=True) != k_old       # new columns are in the key of recipes using them ...
+    assert challenger._frame_sha(d3, extra=True) != challenger._frame_sha(d2, extra=True)
+    assert challenger._frame_sha(d2) == k_old                   # ... and not in the key of recipes that don't
     d4 = d2.copy()
-    d4.attrs = {}                                               # ... only through the version tag
-    assert challenger._frame_sha(d4) == k_old
+    d4.attrs = {}                                               # without the version tag: no change either
+    assert challenger._frame_sha(d4, extra=True) == k_old
 
 
 def test_new_candidates_fit_on_frames_with_new_columns():

@@ -897,7 +897,8 @@ def cmd_dev_diag(a):
     res = {"run_utc": datetime.now(timezone.utc).isoformat(), "base": a.base, "horizon": a.horizon,
            "fa_breakdown": {mult: dd.fa_breakdown(df, "model", a.horizon, cat, alarm_mult=mult) for mult in (5.0, 10.0, 20.0)},
            "ap_ceiling_table": dd.ceiling_table(),
-           "relative_value": dd.relative_value(df.dropna(subset=list(cols.values())), cols, a.horizon, n_boot=a.n_boot)}
+           "relative_value": dd.relative_value(df.dropna(subset=list(cols.values())), cols, a.horizon, n_boot=a.n_boot,
+                                               calibrated={"model"})}
     out = config.RESULTS / "challengers" / f"diag_{a.base.replace('@', 'at').replace('#', 's')}_{a.horizon}.json"
     out.write_text(json.dumps(res, indent=1, default=str))
     print(json.dumps({"fa_breakdown_10x": res["fa_breakdown"][10.0], "ap_ceiling_table": res["ap_ceiling_table"]},

@@ -118,9 +118,13 @@ def _value(p, y, w, alphas, potential: bool):
     return np.array(out)
 
 
-def relative_value(df: pd.DataFrame, cols: dict, h: int, alphas=None, n_boot: int = 200, seed: int = 0) -> dict:
-    """V(alpha) for each score column (calibrated probabilities), actual and
-    potential, with 90 % day-bootstrap bands."""
+def relative_value(df: pd.DataFrame, cols: dict, h: int, alphas=None, n_boot: int = 200, seed: int = 0,
+                   calibrated: set | None = None) -> dict:
+    """V(alpha) for each score column, with 90 % day-bootstrap bands. "Potential"
+    (best threshold per alpha) for every column; "actual" (act when p >= alpha)
+    only for columns in `calibrated` (probabilities), since raw baseline scores
+    such as SSP or -visibility are not probabilities (review 2026-12-06).
+    calibrated=None treats every column as calibrated."""
     _guard(df)
     alphas = np.asarray(alphas if alphas is not None else np.logspace(-5, -0.5, 25))
     y, w = df[f"y_{h}"].to_numpy(bool), df["weight"].to_numpy(float)
@@ -132,7 +136,8 @@ def relative_value(df: pd.DataFrame, cols: dict, h: int, alphas=None, n_boot: in
     for name, c in cols.items():
         p = np.nan_to_num(df[c].to_numpy(float), nan=0.0)
         r = {}
-        for kind, pot in (("actual", False), ("potential", True)):
+        kinds = (("actual", False), ("potential", True)) if (calibrated is None or name in calibrated)             else (("potential", True),)
+        for kind, pot in kinds:
             v = _value(p, y, w, alphas, pot)
             bs = np.array([_value(p[ix], y[ix], w[ix], alphas, pot) for ix in boots]) if n_boot else None
             r[kind] = {"value": v.tolist(),

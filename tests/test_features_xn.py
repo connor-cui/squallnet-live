@@ -68,11 +68,30 @@ def test_new_regime_does_not_depend_on_catalog_but_old_one_did():
 
 def test_corrected_frames_get_their_own_cache_key():
     df = pd.DataFrame({"station": ["AAA"], "issue": [T("2022-01-15 14:20")], "reg_ssp_mean": [1.0], "y_60": [0]})
-    old = challenger._frame_sha(df)
+    old = challenger._frame_sha(df, extra=True)
     df2 = df.copy()
     df2.attrs["x_version"] = xn.X_VERSION
-    assert challenger._frame_sha(df2) != old
+    assert challenger._frame_sha(df2, extra=True) != old       # recipes reading the regime columns: new key
+    assert challenger._frame_sha(df2) == challenger._frame_sha(df)   # recipes not reading them: same key (review fix)
     df3 = df2.copy()
     df3["reg_ssp_mean"] = 2.0                                  # regime values are part of the corrected key
     df3.attrs["x_version"] = xn.X_VERSION
-    assert challenger._frame_sha(df3) != challenger._frame_sha(df2)
+    assert challenger._frame_sha(df3, extra=True) != challenger._frame_sha(df2, extra=True)
+
+
+def test_v1_cache_key_is_the_same_on_plain_corrected_and_new_feature_frames():
+    from squallnet import newfeatures as nf
+    df = pd.DataFrame({"station": ["AAA"], "issue": [T("2022-01-15 14:20")], "y_60": [0], "rh_0_2km": [80.0]})
+    plain = {w: df.copy() for w in challenger.DEV_WINTERS}
+    corr = {w: d.assign(reg_ssp_mean=1.0) for w, d in plain.items()}
+    for d in corr.values():
+        d.attrs["x_version"] = xn.X_VERSION
+    newf = {w: d.assign(**{c: 1.0 for c in nf.ALL_COLS}) for w, d in plain.items()}
+    for d in newf.values():
+        d.attrs["new_version"] = nf.VERSION
+    f = challenger.fold_plan()[0]
+    fn = challenger.CANDIDATES["v1"]
+    keys = {challenger._cache_path("v1", f, 0, fr, fn) for fr in (plain, corr, newf)}
+    assert len(keys) == 1
+    fx_fn = challenger.CANDIDATES["lgbm_aux_x"]
+    assert challenger._cache_path("lgbm_aux_x", f, 0, plain, fx_fn) != challenger._cache_path("lgbm_aux_x", f, 0, corr, fx_fn)

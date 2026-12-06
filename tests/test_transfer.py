@@ -56,3 +56,16 @@ def test_region_transfer_excludes_the_region_from_training():
     r["models"]["v1b"] = r2["models"]["v1b"]
     d = tf.gap_difference(r, "v1", "v1b", n_boot=20)
     assert np.isfinite(d["gap_a_minus_gap_b"])
+
+
+def test_forward_skips_recipes_needing_two_training_winters_and_station_z_refuses_ssp_recipes():
+    fr = _frames(1200)
+
+    def needs_two(tr, va, s):
+        if tr["winter"].nunique() < 2:
+            raise ValueError("cross-fitting needs at least two training winters")
+        return FAST(tr, va, s)
+    r = tf.forward_compare(["x"], fr, fit_fns={"x": needs_two}, log=lambda *_: None)
+    assert "skipped" in r["models"]["x"]
+    with pytest.raises(ValueError):
+        tf.region_transfer(["spline_ssp"], fr, rescale="station_z", stations=_stations(), log=lambda *_: None)
