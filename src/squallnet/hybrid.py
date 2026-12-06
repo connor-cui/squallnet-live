@@ -43,6 +43,10 @@ from .features import INGREDIENTS, TRIGGER
 EPS = 1e-7
 
 
+class NeedsTwoWinters(ValueError):
+    """A recipe that cross-fits by winter was given fewer than two training winters."""
+
+
 def logit(p) -> np.ndarray:
     p = np.clip(np.asarray(p, float), EPS, 1 - EPS)
     return np.log(p / (1 - p))
@@ -120,7 +124,7 @@ class PhysicsOffsetGBM:
         out = {h: np.zeros(len(train)) for h in HORIZONS}
         winters = sorted(train["winter"].unique())
         if len(winters) < 2:
-            raise ValueError("cross-fitting the v1 offset needs at least two training winters")
+            raise NeedsTwoWinters("cross-fitting the v1 offset needs at least two training winters")
         for w in winters:
             sel = (train["winter"] == w).to_numpy()
             m = self._fit_v1(train[~sel], valid)

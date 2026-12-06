@@ -75,7 +75,7 @@ def test_lagged_members_use_usable_and_older_cycles():
     issue = T("2022-01-15 12:20")
     f = nf.lagged(p, "AAA", issue)
     assert np.isfinite(f["lag_ssp_mean_s60"]) and np.isfinite(f["ssp_trend_f1_f3"])
-    assert np.isfinite(f["lag_ssp_mean_s180"])               # last window not empty under the f03 cap (smoke-check bug)
+    assert "lag_ssp_mean_s180" not in f                      # dropped: it duplicated s120 under the f03 cap
     assert 0 <= f["lag_snow_frac_s120"] <= 1
 
 
@@ -155,3 +155,19 @@ def test_usable_cycle_f04_is_never_read():
     p2.loc[sel, "hrrr_csnow"] = 1.0 - p2.loc[sel, "hrrr_csnow"]
     b = nf.lagged(features.index_points(p2), "AAA", issue)
     assert a == b or all((np.isnan(a[k]) and np.isnan(b[k])) or a[k] == b[k] for k in a)
+
+
+def test_join_new_refuses_files_from_another_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(nf, "OUT_DIR", tmp_path)
+    df = pd.DataFrame({"station": ["AAA"], "issue": [T("2022-01-15 14:20")]})
+    x = df.copy()
+    for c in nf.ALL_COLS:
+        x[c] = 1.0
+    x.assign(newfeatures_version="newfeatures-v2").to_parquet(nf.path_for(2021))
+    with pytest.raises(RuntimeError, match="rebuild"):
+        nf.join_new(df, 2021)
+    x.assign(newfeatures_version=nf.VERSION).to_parquet(nf.path_for(2021))
+    assert nf.join_new(df, 2021).attrs["new_version"] == nf.VERSION
+    x.assign(newfeatures_version=nf.VERSION, issue=T("2022-01-15 15:20")).to_parquet(nf.path_for(2021))
+    with pytest.raises(RuntimeError, match="line up"):
+        nf.join_new(df, 2021)

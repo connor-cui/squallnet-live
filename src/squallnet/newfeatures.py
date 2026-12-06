@@ -43,19 +43,18 @@ SEGMENTS = ((0, 30), (30, 60), (60, 120), (120, 180))
 UPSTREAM_TT = ["up_tt_eta_min", "up_tt_n_0_30", "up_tt_n_30_60", "up_tt_n_60_120", "up_tt_n_120_180", "up_tt_src_n"]
 SRC_COLS = [f"src{j}_{c}" for j in range(N_SRC) for c in ("dist_km", "age_min")] + ["src_wind_ms"]
 LIFT = ["lift_dp_upwind_minus_local", "lift_div_obs", "lift_gradT850", "lift_fgen850"]
-LAGGED = [f"lag_{v}_s{k}" for k in (60, 120, 180) for v in ("ssp_mean", "ssp_sd", "snow_frac")] + ["ssp_trend_f1_f3"]
+# Only the 30-60 and 60-120 windows: under the f03 cap the latest valid time on offer is
+# issue + 100 min, so a "120-180" column would duplicate the 60-120 one (second review,
+# 2026-12-06). Reaching 120-180 needs f05+ of older cycles, which are not extracted.
+LAGGED = [f"lag_{v}_s{k}" for k in (60, 120) for v in ("ssp_mean", "ssp_sd", "snow_frac")] + ["ssp_trend_f1_f3"]
 # The 75-min HRRR latency was measured for f01-f03 only (hrrr.py:10-13); the usable
 # cycle's f04 may not be posted at the issue time live (2026-12-06 audit). So the
 # usable cycle contributes forecast hours <= 3; older cycles (posted earlier) may use f04.
 MAX_FH_USABLE = 3
-# Matching tolerance per segment (minutes from the segment's middle). With the usable
-# cycle capped at f03 the latest valid time on offer is about issue + 100 min, so the
-# 120-180 window takes the latest available members (60 min tolerance); found by a
-# smoke check on one real day (2026-12-06), where a 45-min tolerance left it empty.
-SEG_TOL_MIN = {60: 45, 120: 45, 180: 60}
+SEG_TOL_MIN = {60: 45, 120: 45}           # minutes from the window's middle
 NEW_COLS = UPSTREAM_TT + LIFT + LAGGED                        # model inputs
 ALL_COLS = NEW_COLS + SRC_COLS                                 # + Hawkes inputs
-VERSION = "newfeatures-v3"   # v2: usable cycle capped at f03 (latency)
+VERSION = "newfeatures-v4"   # v2: usable cycle capped at f03; v4: 120-180 lagged window dropped
 OUT_DIR = config.INTERIM / "features_new"
 _MIN = 60_000_000_000
 DROP_LOOKBACK_MIN = 180
@@ -200,7 +199,7 @@ def lagged(points_by_station: dict, station, issue) -> dict:
         return f
     c0 = pd.Timestamp(hrrr.usable_cycle(issue.to_pydatetime()))
     cycles = [c0 - pd.Timedelta(hours=k) for k in range(3)]       # usable and two older
-    for k, (lo, hi) in zip((60, 120, 180), SEGMENTS[1:]):
+    for k, (lo, hi) in zip((60, 120), SEGMENTS[1:3]):
         target = (issue + pd.Timedelta(minutes=(lo + hi) / 2)).value
         ssp, snow = [], []
         for c in cycles:
@@ -286,6 +285,7 @@ def build_winter(winter: int, log=print) -> Path:
     log(f"{winter}: {len(df)} rows, {len(files)} HRRR files")
     new = build_rows(df, st, load_metars(st.station, winter), load_hrrr_points(files))
     out = pd.concat([df.reset_index(drop=True), new], axis=1)
+    out["newfeatures_version"] = VERSION        # checked by join_new (second review, 2026-12-06)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     p = path_for(winter)
     out.to_parquet(p, index=False)
@@ -297,7 +297,13 @@ def join_new(df: pd.DataFrame, winter: int) -> pd.DataFrame:
     """Add ALL_COLS from features_new_<winter> to a frame with the same rows."""
     _guard(winter)
     x = pd.read_parquet(path_for(winter))
-    if len(x) != len(df) or not (x["station"].astype(str).to_numpy() == df["station"].astype(str).to_numpy()).all():
+    got = x["newfeatures_version"].iloc[0] if "newfeatures_version" in x and len(x) else None
+    if got != VERSION:
+        raise RuntimeError(f"features_new_{winter} was built by {got or 'an older version'}, not {VERSION}: "
+                           f"rebuild it with features-new --winter {winter}")
+    same_rows = (x["station"].astype(str).to_numpy() == df["station"].astype(str).to_numpy()).all() and \
+        (pd.to_datetime(x["issue"], utc=True).to_numpy() == pd.to_datetime(df["issue"], utc=True).to_numpy()).all()
+    if len(x) != len(df) or not same_rows:
         raise RuntimeError(f"features_new_{winter} rows do not line up with the frame")
     attrs = dict(df.attrs)
     df = pd.concat([df.reset_index(drop=True), x[ALL_COLS].reset_index(drop=True)], axis=1)

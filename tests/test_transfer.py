@@ -61,11 +61,22 @@ def test_region_transfer_excludes_the_region_from_training():
 def test_forward_skips_recipes_needing_two_training_winters_and_station_z_refuses_ssp_recipes():
     fr = _frames(1200)
 
+    from squallnet.hybrid import NeedsTwoWinters
+
     def needs_two(tr, va, s):
         if tr["winter"].nunique() < 2:
-            raise ValueError("cross-fitting needs at least two training winters")
+            raise NeedsTwoWinters("cross-fitting needs at least two training winters")
         return FAST(tr, va, s)
+
+    def buggy(tr, va, s):
+        raise ValueError("a real bug")
     r = tf.forward_compare(["x"], fr, fit_fns={"x": needs_two}, log=lambda *_: None)
     assert "skipped" in r["models"]["x"]
+    with pytest.raises(ValueError, match="real bug"):                 # other errors are not hidden as skips
+        tf.forward_compare(["y"], fr, fit_fns={"y": buggy}, log=lambda *_: None)
+    r2 = tf.forward_compare(["hyb_offset_v1"], fr, log=lambda *_: None)
+    assert "skipped" in r2["models"]["hyb_offset_v1"]                # flagged recipe skipped before any fit
     with pytest.raises(ValueError):
         tf.region_transfer(["spline_ssp"], fr, rescale="station_z", stations=_stations(), log=lambda *_: None)
+    with pytest.raises(ValueError):
+        tf.region_transfer(["spline_aux"], fr, rescale="station_z", stations=_stations(), log=lambda *_: None)

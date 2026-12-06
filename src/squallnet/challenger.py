@@ -246,6 +246,7 @@ def _r3(kind: str, **opts):
     fit_fn._extra_code = ("model_v3.py", "features_x.py")
     fit_fn._opts = {"kind": kind, **opts}
     fit_fn._uses_extra = True
+    fit_fn._needs_two_train_winters = kind == "aux"     # not hashed: keys unchanged
     return fit_fn
 
 
@@ -270,6 +271,7 @@ def _hyb(offset: str):
     fit_fn._extra_code = ("hybrid.py", "thermo.py")
     fit_fn._opts = {"kind": "physics_offset_gbm", "offset": offset}
     fit_fn._extra_src = (_v1, _cfg) if offset == "v1" else ()
+    fit_fn._needs_two_train_winters = offset == "v1"
     return fit_fn
 
 
@@ -325,8 +327,11 @@ def _splus(kind: str, mimic: float = 0.0):
         if kind == "aux":
             return AuxSpline(seed=seed).fit(train, valid)
         return StudentSpline(seed=seed, mimic_weight=mimic).fit(train, valid)
-    fit_fn._extra_code = ("splineplus.py", "splinehazard.py", "model_v3.py")
+    fit_fn._extra_code = ("splineplus.py", "splinehazard.py", "model_v3.py", "diagnostics.py")
     fit_fn._opts = {"kind": f"spline_{kind}", "mimic": mimic}
+    fit_fn._needs_two_train_winters = True
+    if kind == "aux":                 # the aux target comes from the catalog (second review)
+        fit_fn._extra_data = ("catalog_final.parquet",)
     return fit_fn
 
 
@@ -384,6 +389,8 @@ def _recipe_sha(fit_fn) -> str:
             h.update((here / f).read_bytes().replace(b"\r\n", b"\n"))
     for obj in getattr(fit_fn, "_extra_src", ()):          # functions a recipe calls (2026-12-06)
         h.update(inspect.getsource(obj).encode())
+    for f in getattr(fit_fn, "_extra_data", ()):           # data a recipe reads besides the frames
+        h.update((config.PROCESSED / f).read_bytes())
     return h.hexdigest()
 
 
@@ -652,7 +659,7 @@ def compare(names, frames: dict | None = None, seeds=(0,), reference: str = "v1"
             if k != reference:
                 d = dist[:, j] - dist[:, jr]
                 r.update(minus_reference=float(point[j] - point[jr]), minus_reference_ci95=ci(d),
-                         p_one_sided_better=float(np.mean(d <= 0)),
+                         p_one_sided_better=float(np.mean(d[np.isfinite(d)] <= 0)),
                          folds_won=int(sum(per_fold[v][k] > per_fold[v][reference] for v in per_fold)))
             if k in names:
                 r["brier_calibrated"] = brier(common[meths[k]].to_numpy(float), y.astype(float), w)

@@ -260,3 +260,22 @@ An independent review of today's code (`git diff 050a074..` on `src` and `tests`
    - a docstring corrected.
 
 **V6 correction 2, 2026-12-06 (later):** a smoke check of `features-new` on one real development day (2021-11-12, output not kept) showed the 120–180 min lagged-HRRR columns were empty on every row. With the usable cycle capped at f03, no member was valid within 45 min of the window's middle. That window now takes the latest available members, valid at about issue + 100 min, with a 60-min tolerance (`SEG_TOL_MIN`). Version is now `newfeatures-v3`. The same check confirmed that `features-xn` rebuilt 356 filtered rows that day and that all 4,612 kept rows matched the feature file exactly.
+
+---
+
+## Second code review fixes, 2026-12-06 (later)
+
+A second independent review covered the code written after the first review (`git diff 87f06ed..`). It found no leakage, no holdout path and no stale-cache reuse. Fixed, with tests:
+
+1. **V6 correction 3:** the 120–180 min lagged-HRRR columns are **dropped**. With the usable cycle capped at f03, every member near that window was valid at about issue + 100 min, so those columns were exact copies of the 60–120 min ones (the earlier "fill" fix was wrong). Reaching 120–180 min would need f05 or later from older cycles, which isn't extracted. Version is now `newfeatures-v4`. Each `features_new` file records the version that built it, and loading refuses a mismatch or rows whose issue times don't line up.
+2. **V9 students:**
+   - The mimic term is now a soft-target cross-entropy toward the teacher's probabilities, on the same scale as the survival likelihood.
+   - The student trains without positive reweighting (`pos_weight` 1), because the teacher's probabilities are unweighted. Before, the squared-logit term was about 10× the likelihood and pulled toward a different probability scale, so weights 0.3 and 1.0 would have behaved almost the same.
+3. **`spline_aux` cache key** now covers the catalog file and `diagnostics.py`, which define its auxiliary target. The older `lgbm_aux_x` recipe has the same gap. It was left unchanged so its cached fits stay identifiable, and its round-3 rerun on corrected columns refits anyway.
+4. **Forward folds:**
+   - recipes that cross-fit by winter are flagged and skipped before fitting;
+   - only the dedicated "needs two winters" error counts as a skip, and every other error stops the run.
+5. **Station-z** no longer refuses `spline_flat` (no SSP formula), but still refuses the SSP-start and SSP-offset recipes.
+6. **`compare`** p-values ignore resamples with no positives.
+
+**Note on the frozen features (not changed):** `features.hrrr_window_features`, one of the twelve frozen files, still reads the usable cycle's f04 for its 3-hour window. Only the new columns are capped at f03. `hrrr-latency` (run sheet step 17b) measures whether f04 is posted by the issue time.

@@ -41,7 +41,8 @@ def crossfit_by_winter(train: pd.DataFrame, fit, predict) -> tuple[np.ndarray, o
     on all training rows (for new rows). fit(df) -> model; predict(model, df) -> array."""
     winters = sorted(train["winter"].unique())
     if len(winters) < 2:
-        raise ValueError("cross-fitting needs at least two training winters")
+        from .hybrid import NeedsTwoWinters
+        raise NeedsTwoWinters("cross-fitting needs at least two training winters")
     out = None
     for w in winters:
         sel = (train["winter"] == w).to_numpy()
@@ -109,7 +110,10 @@ class StudentSpline:
         fit = lambda d: self._fit_teacher(d, valid)
         pred = lambda m, d: _logit(m.predict(d)[[f"p_{h}" for h in HORIZONS]].to_numpy())
         t_tr, self.teacher = crossfit_by_winter(train, fit, pred)
-        cfg = SplineConfig(seed=self.seed, init="ssp", mimic_weight=self.mimic_weight, **self.cfg_overrides)
+        # pos_weight 1: the teacher (TunedGBM, no class reweighting) is on the probability scale,
+        # so the student's likelihood must be too, or the two terms disagree (second review)
+        kw = {"pos_weight": 1.0, **self.cfg_overrides}
+        cfg = SplineConfig(seed=self.seed, init="ssp", mimic_weight=self.mimic_weight, **kw)
         self.spline = fit_spline(train, valid, cfg, log=lambda *_: None, teacher_logits=t_tr)
         return self
 

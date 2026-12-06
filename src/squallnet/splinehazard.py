@@ -265,9 +265,14 @@ def fit_spline(train: pd.DataFrame, valid: pd.DataFrame, cfg: SplineConfig = Spl
             sh = net.segment_hazards({k: v[b] for k, v in tr[0].items()}, tr[1][b], tr[4][b])
             loss = survival_nll(sh, tr[2][b], tr[3][b])
             if tl is not None:
+                # soft-target cross-entropy toward the teacher's probabilities: on the same scale
+                # as the survival likelihood (second review, 2026-12-06: a squared-logit term was
+                # about 10x larger and pulled toward a different probability scale)
                 p = (1 - torch.exp(-torch.cumsum(sh, dim=1))).clamp(1e-7, 1 - 1e-7)
+                t = torch.sigmoid(tl[b])
                 wb = tr[3][b]
-                loss = loss + cfg.mimic_weight * ((torch.log(p / (1 - p)) - tl[b]) ** 2).mean(1).mul(wb).sum() / wb.sum()
+                ce = -(t * torch.log(p) + (1 - t) * torch.log1p(-p)).mean(1)
+                loss = loss + cfg.mimic_weight * ce.mul(wb).sum() / wb.sum()
             opt.zero_grad()
             loss.backward()
             opt.step()

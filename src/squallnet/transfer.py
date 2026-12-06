@@ -115,9 +115,16 @@ def forward_compare(names, frames: dict, seeds=(0,), fit_fns: dict | None = None
     plan = forward_plan(frames)
     res = {"plan": plan, "models": {}}
     for n in names:
+        from .challenger import CANDIDATES
+        from .hybrid import NeedsTwoWinters
+        fn = (fit_fns or {}).get(n) or CANDIDATES.get(n)
+        if getattr(fn, "_needs_two_train_winters", False):
+            res["models"][n] = {"skipped": "cross-fits by winter; the first forward fold has one training winter"}
+            log(f"{n} skipped (needs two training winters)")
+            continue
         try:
             o = fit_plan(n, frames, plan, seeds, fit_fn=(fit_fns or {}).get(n), log=log)
-        except ValueError as e:      # e.g. recipes cross-fitted by winter need >= 2 training winters (review 2026-12-06)
+        except NeedsTwoWinters as e:   # only this; other errors are real bugs and propagate (second review)
             res["models"][n] = {"skipped": str(e)}
             log(f"{n} skipped: {e}")
             continue
@@ -138,7 +145,7 @@ def region_transfer(names, frames: dict, seeds=(0,), regions: list | None = None
         # recipes that apply the SSP formula to raw units break on z-scored inputs (review 2026-12-06)
         for n in names:
             o = getattr((fit_fns or {}).get(n) or CANDIDATES.get(n), "_opts", {}) or {}
-            if o.get("offset") == "ssp" or o.get("init") == "ssp" or str(o.get("kind", "")).startswith(("spline_", "new_spline")):
+            if o.get("offset") == "ssp" or o.get("init") == "ssp" or o.get("kind") in ("spline_aux", "spline_student", "new_spline"):
                 raise ValueError(f"{n} reads ingredient units physically (SSP formula); not valid with rescale=station_z")
     reg = station_regions(stations)
     regions = regions or sorted(set(reg.values()) - {"other"})
