@@ -261,6 +261,9 @@ def load_frames(winters=DEV_WINTERS, extended: bool = False) -> dict:
     features_x (same rows; the frame hash ignores them, so earlier caches stay valid)."""
     from .pipeline import features_path
     _guard(winters)
+    if extended == "unfiltered":     # AI-assisted (Claude), 2026-12-06: leak-free regime columns
+        from .features_xn import load_with_xn
+        return {w: load_with_xn(w) for w in winters}
     if extended:
         from .features_x import load_with_x
         return {w: load_with_x(w) for w in winters}
@@ -307,7 +310,18 @@ def _frame_sha(df: pd.DataFrame) -> str:
         x = set(REGIME_COLS) | set(lead_columns())
         base = df[[c for c in df.columns if c not in x]] if x & set(df.columns) else df
         v = pd.util.hash_pandas_object(base, index=False).to_numpy()
-        _FRAME_SHA[key] = (df, hashlib.sha256(v.tobytes()).hexdigest())
+        h = hashlib.sha256(v.tobytes())
+        # AI-assisted (Claude), 2026-12-06, see ai_log.md: leak-free regime frames
+        # (features_xn) carry attrs["x_version"]; the version and the extended
+        # values join the key, so they never reuse predictions cached from the
+        # old filtered frames. Old frames (no attr) keep their keys unchanged.
+        ver = df.attrs.get("x_version")
+        if ver:
+            h.update(str(ver).encode())
+            xc = sorted(x & set(df.columns))
+            if xc:
+                h.update(pd.util.hash_pandas_object(df[xc], index=False).to_numpy().tobytes())
+        _FRAME_SHA[key] = (df, h.hexdigest())
     return _FRAME_SHA[key][1]
 
 

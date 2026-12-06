@@ -736,6 +736,30 @@ def cmd_curves(a):
         print(p)
 
 
+
+# ---------- retrospective challengers (development winters only) -----------
+# AI-assisted (Claude), 2026-12-06, see ai_log.md. Repo commands for work that
+# earlier ran only from scratch scripts (reproducibility, audit item 15).
+def cmd_features_xn(a):
+    from . import features_xn as xn
+    if a.compare:
+        print(json.dumps(xn.compare_winter(a.winter), indent=1))
+        return
+    xn.build_winter(a.winter, full=a.full)
+
+
+def cmd_challenger_compare(a):
+    from . import challenger
+    ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
+    frames = challenger.load_frames(extended=ext)
+    seeds = tuple(int(x) for x in a.seeds.split(","))
+    fam = tuple(a.family.split(",")) if a.family else None
+    res = challenger.compare(a.names.split(","), frames=frames, seeds=seeds, n_boot=a.n_boot, tag=a.tag,
+                             decision_run=a.decision_run, family=fam)
+    print(json.dumps(res.get("decisions"), indent=1, default=str))
+    print(f"full result: results/challengers/compare_{a.tag}.json")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -869,6 +893,18 @@ def main(argv=None):
     p.add_argument("--coverage", required=True); p.add_argument("--warnings", required=True, help="IEM sbw_interval GeoJSON")
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_warnings_compare)
     p = sub.add_parser("curves"); p.add_argument("--model-dir", required=True); p.set_defaults(f=cmd_curves)
+    # ---- retrospective challengers (AI-assisted (Claude), 2026-12-06) ----
+    p = sub.add_parser("features-xn", help="leak-free regime columns for one development winter")
+    p.add_argument("--winter", type=int, required=True)
+    p.add_argument("--full", action="store_true", help="rebuild every grid row (slow check of the fast path)")
+    p.add_argument("--compare", action="store_true", help="how much the regime columns changed vs features_x")
+    p.set_defaults(f=cmd_features_xn)
+    p = sub.add_parser("challenger-compare", help="leave-one-winter-out comparison on development winters")
+    p.add_argument("--names", required=True, help="comma list, e.g. lgbm_aux_x,lgbm_x,v1@3")
+    p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="unfiltered")
+    p.add_argument("--seeds", default="0"); p.add_argument("--n-boot", type=int, default=2000)
+    p.add_argument("--tag", required=True); p.add_argument("--family", help="comma list for the Holm family")
+    p.add_argument("--decision-run", action="store_true"); p.set_defaults(f=cmd_challenger_compare)
     a = ap.parse_args(argv)
     a.f(a)
 
