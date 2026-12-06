@@ -15,7 +15,7 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 | 8 Before holdout scoring | not started | `before_holdout_scoring.md` | | |
 | 5 Label-audit prep | not started | `label_audit_requirements.md`, code | | |
 | 11 Timeline | not started | `timeline.md` | | |
-| 6 Citations | not started | `citation_check.md` | | |
+| 6 Citations | done (out of order, to save the subagent's results before any compaction) | `citation_check.md` | step 6 commit | 1,326 found = 182 confirmed + 3 corrected + 1 not found + 1,140 background |
 | 7 Reproduction runs | not started | `reproduction_runs.md` | | |
 | 9 Lever scores | not started | section of `compliance_audit.md` | | |
 | 10 Judging prep | not started | `judging_prep.md` | | |
