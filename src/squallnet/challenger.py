@@ -276,17 +276,17 @@ CANDIDATES.update(HYBRIDS)
 
 
 # Spline hazard (round-2 plan step 2; docs/experiments/variants.md V4). Base inputs only.
-def _spl(init: str):
+def _spl(init: str, trigger_structure: str = "free"):
     def fit_fn(train, valid, seed):
         from .splinehazard import SplineConfig, fit_spline
-        return fit_spline(train, valid, replace(SplineConfig(seed=seed, init=init), **{
+        return fit_spline(train, valid, replace(SplineConfig(seed=seed, init=init, trigger_structure=trigger_structure), **{
             k: v for k, v in CFG_OVERRIDES.items() if k in SplineConfig.__dataclass_fields__}), log=lambda *_: None)
     fit_fn._extra_code = ("splinehazard.py",)
-    fit_fn._opts = {"kind": "spline_hazard", "init": init}
+    fit_fn._opts = {"kind": "spline_hazard", "init": init, "trigger_structure": trigger_structure}
     return fit_fn
 
 
-SPLINES = {"spline_ssp": _spl("ssp"), "spline_flat": _spl("flat")}
+SPLINES = {"spline_ssp": _spl("ssp"), "spline_flat": _spl("flat"), "spline_ssp_dec": _spl("ssp", "decreasing")}
 CANDIDATES.update(SPLINES)
 
 

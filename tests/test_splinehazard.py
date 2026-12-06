@@ -56,3 +56,14 @@ def test_bad_init_refused():
     tr = synth_world(500, seed=0)
     with pytest.raises(ValueError):
         sh.fit_spline(tr, tr, sh.SplineConfig(init="other", epochs=1))
+
+
+def test_decreasing_trigger_structure():
+    tr, va = synth_world(4000, seed=0), synth_world(2000, seed=1)
+    m = sh.fit_spline(tr, va, sh.SplineConfig(trigger_structure="decreasing", epochs=6, patience=3, pos_weight=1.0),
+                      log=lambda *_: None)
+    s = m.net.segment_weights().detach().numpy()
+    assert (np.diff(s) <= 1e-7).all() and (s >= 0).all()
+    assert m.predict(va).notna().all().all()
+    with pytest.raises(ValueError):
+        sh.fit_spline(tr, va, sh.SplineConfig(trigger_structure="other", epochs=1), log=lambda *_: None)

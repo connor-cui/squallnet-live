@@ -211,3 +211,17 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```
 
 **V6 correction, 2026-12-06 (later):** the lagged-HRRR columns no longer read the usable cycle's f04, because its posting time at the issue was never measured (the 75-min latency covers f01–f03, `src/squallnet/hrrr.py:10-13`). The usable cycle now contributes up to f03, and older cycles may still contribute their f04. The trend column is `ssp_trend_f1_f3` (it was f02→f04). `newfeatures.VERSION` is now `newfeatures-v2`, so nothing cached from v1 is reused; nothing had been run yet. `tests/test_newfeatures.py::test_usable_cycle_f04_is_never_read` checks this.
+
+---
+
+## V10. Trigger across forecast segments: free per-segment outputs, or one signal with non-increasing segment weights (plan step 7)
+
+- **Module:** `src/squallnet/splinehazard.py` (`trigger_structure`). **Test:** `tests/test_splinehazard.py::test_decreasing_trigger_structure`. **Candidates:** `spline_ssp` (free) and `spline_ssp_dec` (decreasing).
+- **`free`:** the trigger network gives one output per segment, as v1 does.
+- **`decreasing`:** one trigger signal multiplied by segment weights s₃₀ ≥ s₆₀ ≥ s₁₂₀ ≥ s₁₈₀ ≥ 0. This encodes "recent observations matter most at short leads" (Dietz et al. 2019: observations dominate up to about 2 h, NWP after).
+- **Why both are feasible:** they cost the same. The decreasing version has fewer free directions, so it may be steadier with few positives. The free version can show whether the data agree with the constraint: in fitted free models, compare each segment's trigger effect size.
+- **Mechanism check:** with `decreasing`, the fitted weights (`net.segment_weights()`) should fall steeply after 60 min. If they stay flat, observations are not adding lead-specific information.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "spline_ssp_dec,spline_ssp" --extended none --seeds 0,1,2 --tag spline_dec_s3
+  ```

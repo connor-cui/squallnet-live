@@ -107,6 +107,10 @@ class SplineConfig:
     # of a mimic term pulling the student's logits toward a teacher's (distillation)
     linear: list = field(default_factory=list)
     mimic_weight: float = 0.0
+    # 2026-12-06 (plan step 7): "free" = one trigger output per segment (as v1);
+    # "decreasing" = one trigger signal t(z) scaled by segment weights
+    # s_30 >= s_60 >= s_120 >= s_180 >= 0 (observations matter most at short leads)
+    trigger_structure: str = "free"
 
 
 class SplineNet(nn.Module):
@@ -115,11 +119,16 @@ class SplineNet(nn.Module):
         self.cfg = cfg
         self.theta = nn.ParameterDict({k: nn.Parameter(torch.tensor(init_theta[k], dtype=torch.float32))
                                        for k in cfg.ingredients})
+        if cfg.trigger_structure not in ("free", "decreasing"):
+            raise ValueError(cfg.trigger_structure)
+        n_out = len(HORIZONS) if cfg.trigger_structure == "free" else 1
         self.h = nn.Sequential(nn.Linear(n_trigger_in, cfg.trigger_hidden), nn.Tanh(),
-                               nn.Linear(cfg.trigger_hidden, len(HORIZONS))) if n_trigger_in else None
+                               nn.Linear(cfg.trigger_hidden, n_out)) if n_trigger_in else None
         if self.h is not None:
             nn.init.normal_(self.h[2].weight, std=0.01)
             nn.init.zeros_(self.h[2].bias)
+        # decreasing: s_k = sum_{j >= k} softplus(r_j), so s_1 >= ... >= s_4 >= 0
+        self.seg_r = nn.Parameter(torch.full((len(HORIZONS),), -1.0))
         self.bias = nn.Parameter(torch.tensor(-4.0))
         self.seg = nn.Parameter(torch.zeros(len(HORIZONS)))
         self.lin = nn.Parameter(torch.zeros(len(cfg.linear)))
@@ -139,8 +148,14 @@ class SplineNet(nn.Module):
             lh = lh + xl @ self.lin
         lh = lh[:, None] + self.seg[None, :]
         if self.h is not None:
-            lh = lh + self.h(xt)
+            t = self.h(xt)
+            lh = lh + (t if self.cfg.trigger_structure == "free" else t * self.segment_weights()[None, :])
         return torch.exp(lh) * self.seg_hours[None, :]
+
+    def segment_weights(self) -> torch.Tensor:
+        """Trigger weight per segment for the "decreasing" structure (non-increasing)."""
+        sp = nn.functional.softplus(self.seg_r)
+        return torch.flip(torch.cumsum(torch.flip(sp, [0]), 0), [0])
 
     def probs(self, basis, xt, xl=None):
         return 1 - torch.exp(-torch.cumsum(self.segment_hazards(basis, xt, xl), dim=1))
