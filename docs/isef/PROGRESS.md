@@ -10,7 +10,7 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 |---|---|---|---|---|
 | 1 Restore rules | done | `CLAUDE.md`, `.gitignore`, `open_questions.md` | see `git log` (step 1 commit) | — |
 | 2 Provenance ledger | done | `provenance.md`; private `prompt_log_index.md` (gitignored) | step 2 commit | Q4 (what Connor did himself); conflicting Option A records |
-| 3 Compliance audit | not started | `compliance_audit.md` | | |
+| 3 Compliance audit | done (lever scores added in step 9) | `compliance_audit.md` | step 3 commit | Item 8 (AI agent ran the work) is for the fair SRC; Q1–Q3, Q5 |
 | 4 Start-date options | not started | `start_date_options.md` | | |
 | 8 Before holdout scoring | not started | `before_holdout_scoring.md` | | |
 | 5 Label-audit prep | not started | `label_audit_requirements.md`, code | | |
