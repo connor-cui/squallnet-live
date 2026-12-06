@@ -341,6 +341,52 @@ def cmd_handcheck_results(a):
     print(json.dumps(rep, indent=2, default=str))
 
 
+# ---------- Connor's blind label audit (AI-assisted (Claude), 2026-12-06, see ai_log.md) ----------
+def cmd_label_audit_draw(a):
+    """Draw the audit once from the frozen catalog with Connor's seed."""
+    from . import labelaudit as la
+    from .handcheck import radar_available
+    cat_p = config.PROCESSED / "catalog_final.parquet"
+    cov_p = config.PROCESSED / "onemin_coverage.parquet"
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    has_radar = None
+    if not a.no_radar_check:
+        from .netclient import PoliteClient
+        client = PoliteClient(pause_s=2.5)
+        has_radar = lambda t: radar_available(client, t)  # noqa: E731
+    m, skipped = la.draw(pd.read_parquet(cat_p), pd.read_parquet(cov_p) if cov_p.exists() else None,
+                         st["station"].tolist(), a.seed, a.n_events, a.n_nonstrict, a.n_random,
+                         has_radar=has_radar)
+    counts = {"events": a.n_events, "nonstrict": a.n_nonstrict, "random": a.n_random,
+              "radar_check": not a.no_radar_check}
+    rec = la.write_draw(m, skipped, a.seed, counts, cat_p)
+    print(f"audit drawn: {rec['n_items']} ids (C001-C{rec['n_items']:03d}), {rec['n_radar_skipped']} skipped "
+          f"for missing radar. Record: {la.audit_paths()['record']}. "
+          "Don't open the hidden map; build the panels next.")
+
+
+def cmd_label_audit_panels(a):
+    from . import labelaudit as la
+    from .netclient import PoliteClient
+    from .panels import build_panels
+    paths = la.audit_paths()
+    m = la.load_map(paths)[["blind_id", "station", "onset"]]       # panels show only the id
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    out = build_panels(m, st, paths["panels"], PoliteClient(pause_s=2.5))
+    print(f"{len(out)} panels in {paths['panels']}")
+
+
+def cmd_label_audit_verdict(a):
+    from . import labelaudit as la
+    la.record_verdict(a.id, a.verdict, a.note or "")
+    print(f"{a.id}: {a.verdict} recorded")
+
+
+def cmd_label_audit_results(a):
+    from . import labelaudit as la
+    print(json.dumps(la.results(), indent=2, default=str))
+
+
 def cmd_lake_tasks(a):
     from .pipeline import lake_tasks
     _holdout_banner(a)
@@ -637,8 +683,12 @@ def cmd_live_score(a):
     cov = pd.read_parquet(Path(a.coverage))
     g2 = json.loads(Path(a.g2_report).read_text())
     freeze = json.loads((Path(a.model_dir) / "freeze_record.json").read_text())
+    import hashlib
+    # the report must be the one in the freeze record (AI-assisted (Claude), 2026-12-06, see ai_log.md)
+    g2_sha = hashlib.sha256(Path(a.g2_report).read_bytes()).hexdigest()
     r = weekly_score(a.log_dir, cat, cov, g2, freeze, pd.Timestamp(a.start, tz="UTC"),
-                     pd.Timestamp(a.end, tz="UTC"), lamp_dir=Path(a.lamp_dir) if a.lamp_dir else None)
+                     pd.Timestamp(a.end, tz="UTC"), lamp_dir=Path(a.lamp_dir) if a.lamp_dir else None,
+                     g2_report_sha256=g2_sha)
     out = config.RESULTS / "tables" / f"live_{a.start}_{a.end}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(r, indent=2, default=str))
@@ -649,10 +699,14 @@ def cmd_live_score(a):
 def cmd_holdout_score(a):
     from .season import holdout_score
     from .sqw import parse_sbw_geojson
-    w = parse_sbw_geojson(json.loads(Path(a.warnings).read_text())) if a.warnings else None
-    r = holdout_score(Path(a.model_dir), Path(a.g2_report), warnings=w)
-    print(json.dumps({k: r[k] for k in ("rows_used", "methods", "brier_60")}, indent=2, default=str))
-    print("Write today's date and this result file's name in notebook.md: the holdout has now been used.")
+    w = parse_sbw_geojson(json.loads(Path(a.warnings).read_text()))
+    r = holdout_score(Path(a.model_dir), Path(a.g2_report), warnings=w, rehearse_winter=a.rehearse_winter)
+    # .get: not every key is in every result (KeyError on brier_60 fixed 2026-12-06, AI-assisted (Claude))
+    print(json.dumps({k: r.get(k) for k in ("rows_used", "methods", "brier_60")}, indent=2, default=str))
+    if a.rehearse_winter is None:
+        print("Write today's date and this result file's name in notebook.md: the holdout has now been used.")
+    else:
+        print(f"Rehearsal on {a.rehearse_winter} (development data): checks the code path only, not a result.")
 
 
 def cmd_ablations(a):
@@ -721,6 +775,19 @@ def main(argv=None):
     p.set_defaults(f=cmd_handcheck_panels)
     p = sub.add_parser("handcheck-results"); p.add_argument("--round", type=int, default=1)
     p.set_defaults(f=cmd_handcheck_results)
+    p = sub.add_parser("label-audit-draw", help="Connor's blind audit of the frozen label (drawn once)")
+    p.add_argument("--seed", type=int, required=True, help="your own seed; write it in notebook.md first")
+    p.add_argument("--n-events", type=int, required=True, help="strict events to judge")
+    p.add_argument("--n-nonstrict", type=int, default=0, help="catalogued drops the label did not call strict")
+    p.add_argument("--n-random", type=int, default=0, help="random station-times away from any catalogued drop")
+    p.add_argument("--no-radar-check", action="store_true", help="don't skip items whose radar composite is blank")
+    p.set_defaults(f=cmd_label_audit_draw)
+    p = sub.add_parser("label-audit-panels"); p.set_defaults(f=cmd_label_audit_panels)
+    p = sub.add_parser("label-audit-verdict"); p.add_argument("--id", required=True)
+    p.add_argument("--verdict", required=True, choices=["squall", "not_squall", "unsure"])
+    p.add_argument("--note"); p.set_defaults(f=cmd_label_audit_verdict)
+    p = sub.add_parser("label-audit-results", help="unblind (only after every id has a verdict)")
+    p.set_defaults(f=cmd_label_audit_results)
     # ---- Stage 2 ----
     p = sub.add_parser("lake-tasks"); p.add_argument("--holdout", **hold)
     p.add_argument("--lakes", default=str(config.DATA / "raw" / "lakes" / "ne_10m_lakes.geojson"))
@@ -790,7 +857,10 @@ def main(argv=None):
     p.set_defaults(f=cmd_lake_temps)
     p = sub.add_parser("holdout-score"); p.add_argument("--model-dir", required=True)
     p.add_argument("--g2-report", required=True)
-    p.add_argument("--warnings", help="IEM sbw_interval GeoJSON for 2025-26 (NWS comparison in the same run)")
+    p.add_argument("--warnings", required=True,
+                   help="IEM sbw_interval GeoJSON for the winter scored (NWS comparison in the same run; required)")
+    p.add_argument("--rehearse-winter", type=int, default=None,
+                   help="rehearse the exact code path on a development winter (e.g. 2024); never the holdout")
     p.set_defaults(f=cmd_holdout_score)
     p = sub.add_parser("ablations"); p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_ablations)

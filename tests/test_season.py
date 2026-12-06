@@ -48,11 +48,15 @@ LIVE_CAT = pd.DataFrame({"station": ["AAA"], "drop_start": [T("2026-12-20 14:40"
                          "label_version": [FINAL]})
 COV = pd.DataFrame({"station": np.repeat(["AAA", "BBB"], 24 * 10),
                     "hour": list(pd.date_range("2026-12-13", periods=240, freq="h", tz="UTC")) * 2, "frac": 1.0})
-G2 = {"model_sha256": "m1", "thresholds_from_calibration": {"model": 0.3, "ssp": 1.0, "hrrr_vis": -1.0,
-                                                            "persistence": -1.0, "lightgbm": 0.3},
-      "lead_time": {"thresholds_180_from_calibration": {"model": 0.3}}}
+_THR = {"model": 0.3, "ssp": 1.0, "hrrr_vis": -1.0, "persistence": -1.0, "lightgbm": 0.3}
+# a freeze-basis report, as the frozen model has (fixture updated 2026-12-06, AI-assisted (Claude), see ai_log.md)
+G2 = {"model_sha256": "m1", "thresholds_from_calibration": dict(_THR),
+      "lead_time": {"thresholds_180_from_calibration": {"model": 0.3}},
+      "basis": "stage2_revision", "protocol": "stage2_revision_protocol.md",
+      "thresholds_bias3_from_calibration": dict(_THR), "thresholds_180_bias3_from_calibration": dict(_THR)}
 FREEZE = {"files_sha256": {"squallnet.pt": "m1"}, "created_utc": "2026-12-15T00:00:00+00:00",
-          "label_version": FINAL}
+          "label_version": FINAL, "g2_report": "freeze_basis.json", "g2_report_sha256": "g2hash"}
+H = {"g2_report_sha256": "g2hash"}         # the report's file hash, as cmd_live_score computes it
 
 
 def test_live_frame_uses_only_on_time_frozen_post_freeze_rows(tmp_path):
@@ -83,25 +87,44 @@ def test_outage_hours_are_not_negatives(tmp_path):
 
 def test_weekly_score_counts_the_hit_and_checks_label(tmp_path):
     d = live_logs(tmp_path)
-    r = season.weekly_score([d], LIVE_CAT, COV, G2, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=50)
+    r = season.weekly_score([d], LIVE_CAT, COV, G2, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=50, **H)
     m = r["methods"]["model"]
     assert m["hits"] >= 1 and m["misses"] == 0 and r["lead_time_min"]["detected"] == 1
     # lead time uses the 180-min threshold, not the 60-min one (bug fixed 2026-11-30)
     g2_hi = {**G2, "lead_time": {"thresholds_180_from_calibration": {"model": 2.0}}}
-    r = season.weekly_score([d], LIVE_CAT, COV, g2_hi, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=20)
+    r = season.weekly_score([d], LIVE_CAT, COV, g2_hi, FREEZE, T("2026-12-20"), T("2026-12-22"), n_boot=20, **H)
     assert r["lead_time_min"]["detected"] == 0
     assert {"lightgbm", "ssp", "hrrr_vis", "persistence"} <= set(r["methods"])
     with pytest.raises(SystemExit, match="frozen label"):
         season.weekly_score([d], LIVE_CAT.assign(label_version="final-other"), COV, G2, FREEZE,
-                            T("2026-12-20"), T("2026-12-22"))
+                            T("2026-12-20"), T("2026-12-22"), **H)
     with pytest.raises(SystemExit, match="different models"):
-        season.weekly_score([d], LIVE_CAT, COV, {**G2, "model_sha256": "x"}, FREEZE, T("2026-12-20"), T("2026-12-22"))
+        season.weekly_score([d], LIVE_CAT, COV, {**G2, "model_sha256": "x"}, FREEZE, T("2026-12-20"), T("2026-12-22"), **H)
 
 
 def test_weekly_score_without_onsets_says_so(tmp_path):
     r = season.weekly_score([live_logs(tmp_path)], LIVE_CAT, COV, G2, FREEZE, T("2026-12-21 06:00"),
-                            T("2026-12-22"), n_boot=10)
+                            T("2026-12-22"), n_boot=10, **H)
     assert r["note"].startswith("no verifying onsets")
+
+
+def test_weekly_score_checks_the_report_against_the_freeze_record(tmp_path):
+    # method critique tier 1 #3 (AI-assisted (Claude), 2026-12-06, see ai_log.md)
+    d = live_logs(tmp_path)
+    args = ([d], LIVE_CAT, COV)
+    win = (T("2026-12-20"), T("2026-12-22"))
+    r = season.weekly_score(*args, G2, FREEZE, *win, n_boot=20, **H)
+    assert r["revision_endpoints"]["protocol"] == "stage2_revision_protocol.md"   # primary endpoint present
+    with pytest.raises(SystemExit, match="not the one in the freeze record"):
+        season.weekly_score(*args, G2, FREEZE, *win, g2_report_sha256="other")
+    with pytest.raises(SystemExit, match="not the one in the freeze record"):
+        season.weekly_score(*args, G2, FREEZE, *win)                                 # no hash given
+    no_hash = {k: v for k, v in FREEZE.items() if k != "g2_report_sha256"}
+    with pytest.raises(SystemExit, match="no g2_report_sha256"):
+        season.weekly_score(*args, G2, no_hash, *win, **H)
+    not_basis = {k: v for k, v in G2.items() if k != "basis"}                   # e.g. g2_attempt1.json
+    with pytest.raises(SystemExit, match="primary endpoint would be empty"):
+        season.weekly_score(*args, not_basis, FREEZE, *win, **H)
 
 
 def test_lamp_scored_on_its_own_rows_and_only_released_runs(tmp_path):
@@ -113,7 +136,7 @@ def test_lamp_scored_on_its_own_rows_and_only_released_runs(tmp_path):
         [{"station": "KAAA", "runtime": "2026-12-20 12:00", "ftime": "2026-12-20 15:00", "vis": 2},
          {"station": "KAAA", "runtime": "2026-12-20 14:00", "ftime": "2026-12-20 15:00", "vis": 7}]))
     r = season.weekly_score([d], LIVE_CAT, COV, G2, FREEZE, T("2026-12-20"), T("2026-12-22"),
-                            lamp_dir=lamp, n_boot=20)
+                            lamp_dir=lamp, n_boot=20, **H)
     assert r["methods"]["model"]["hits"] >= 1                          # LAMP gaps don't drop model rows
     assert r["lamp_vs_model"]["rows_used"][0] == 1 and r["lamp_vs_model"]["methods"]["lamp"]["hits"] == 1
     assert r["lamp_archive"]["archives_missing"] > 0
@@ -140,6 +163,31 @@ def _holdout_features():
     LIVE_CAT.assign(winter=2025).to_parquet(config.HOLDOUT / "catalog_final.parquet", index=False)
 
 
+def _sha(p):
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def _bind(md, rp):
+    """As `freeze` does: the freeze record names the report's hash. Then a
+    preparation record fingerprints the holdout files as they are now."""
+    rec = json.loads((md / "freeze_record.json").read_text())
+    rec.update(g2_report=rp.name, g2_report_sha256=_sha(rp))
+    (md / "freeze_record.json").write_text(json.dumps(rec))
+    _prep_record()
+
+
+def _prep_record():
+    rows = [f"| {p.name} | `{_sha(p)}` |" for p in sorted(config.HOLDOUT.glob("*.parquet"))]
+    (config.RESULTS / season.HOLDOUT_PREP_RECORD).write_text(
+        "# prep\n\n| File | SHA-256 |\n|---|---|\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _warnings():
+    return [{"begin": T("2026-01-10 14:00"), "end": T("2026-01-10 14:45"), "rings": [_square(-80, 42)],
+             "wfo": "CLE", "year": 2026, "eventid": 1}]
+
+
 def test_holdout_scored_once_with_frozen_model(fake_project, tmp_path):
     md = _frozen_bundle(fake_project, tmp_path)
     pipeline.g2_report(md, attempt=1, n_boot=20)
@@ -148,7 +196,8 @@ def test_holdout_scored_once_with_frozen_model(fake_project, tmp_path):
     g2["G2_pass_skill"] = True                       # pretend it passed, to reach the scoring
     rp.write_text(json.dumps(g2))
     _holdout_features()
-    r = season.holdout_score(md, rp, n_boot=20)
+    _bind(md, rp)
+    r = season.holdout_score(md, rp, n_boot=20, warnings=_warnings())
     assert set(r["methods"]) == {"model", "ssp", "hrrr_vis", "hrrr_vis_n10", "hrrr_vis_n25",
                                  "persistence", "lightgbm"}
     assert r["methods"]["model"]["threshold"] == g2["thresholds_from_calibration"]["model"]
@@ -156,8 +205,13 @@ def test_holdout_scored_once_with_frozen_model(fake_project, tmp_path):
     # the same 180-min thresholds as G2, not refitted on the holdout
     assert r["lead_time"]["thresholds_180_from_calibration"] == g2["lead_time"]["thresholds_180_from_calibration"]
     assert "high_confidence_subset" in r and r["tables"]
+    assert "nws_comparison" in r and r["prep_fingerprints_checked"]
+    tables = config.RESULTS / "tables"
+    assert all(Path(t).parent == tables and Path(t).exists() for t in r["tables"])
+    assert all(Path(f).parent == config.RESULTS / "figures" for f in r["figures"])
+    assert not list(tables.glob(".*staging*"))
     with pytest.raises(SystemExit, match="scored once"):
-        season.holdout_score(md, rp)
+        season.holdout_score(md, rp, warnings=_warnings())
 
 
 def test_holdout_refuses_failed_g2_changed_files_or_wrong_label(fake_project, tmp_path):
@@ -168,17 +222,89 @@ def test_holdout_refuses_failed_g2_changed_files_or_wrong_label(fake_project, tm
     _holdout_features()
     if not g2["G2_pass_skill"]:
         with pytest.raises(SystemExit, match="did not pass G2"):
-            season.holdout_score(md, rp)
+            season.holdout_score(md, rp, warnings=_warnings())
     g2["G2_pass_skill"] = True
     rp.write_text(json.dumps(g2))
     LIVE_CAT.assign(label_version="final-zzz").to_parquet(config.HOLDOUT / "catalog_final.parquet", index=False)
+    _bind(md, rp)
     with pytest.raises(SystemExit, match="frozen label"):
-        season.holdout_score(md, rp)
+        season.holdout_score(md, rp, warnings=_warnings())
     with open(md / "gbm.pkl", "ab") as f:
         f.write(b"x")
     with pytest.raises(live.FrozenModelError):
-        season.holdout_score(md, rp)
+        season.holdout_score(md, rp, warnings=_warnings())
     assert not (config.RESULTS / "tables" / season.HOLDOUT_RESULT).exists()
+    assert not (config.RESULTS / "tables" / season.HOLDOUT_STARTED).exists()   # refused before the marker
+
+
+def _ready_holdout(fake_project, tmp_path):
+    md = _frozen_bundle(fake_project, tmp_path)
+    pipeline.g2_report(md, attempt=1, n_boot=10)
+    rp = config.RESULTS / "tables" / "g2_attempt1.json"
+    g2 = json.loads(rp.read_text())
+    g2["G2_pass_skill"] = True
+    rp.write_text(json.dumps(g2))
+    _holdout_features()
+    _bind(md, rp)
+    return md, rp
+
+
+def test_holdout_checks_everything_before_the_start_marker(fake_project, tmp_path):
+    # method critique tier 1 #2 (AI-assisted (Claude), 2026-12-06, see ai_log.md)
+    md, rp = _ready_holdout(fake_project, tmp_path)
+    marker = config.RESULTS / "tables" / season.HOLDOUT_STARTED
+    with pytest.raises(SystemExit, match="warnings are required"):
+        season.holdout_score(md, rp)
+    feats = pipeline.features_path(2025)
+    pd.read_parquet(feats).iloc[:-1].to_parquet(feats, index=False)            # changed after preparation
+    with pytest.raises(SystemExit, match="differ from the preparation record"):
+        season.holdout_score(md, rp, warnings=_warnings())
+    _prep_record()
+    g2 = json.loads(rp.read_text())
+    g2["note"] = "edited"                                                       # not the frozen report
+    rp.write_text(json.dumps(g2))
+    with pytest.raises(SystemExit, match="not the one in the freeze record"):
+        season.holdout_score(md, rp, warnings=_warnings())
+    (config.RESULTS / season.HOLDOUT_PREP_RECORD).unlink()
+    _bind(md, rp)
+    (config.RESULTS / season.HOLDOUT_PREP_RECORD).write_text("no table here\n")
+    with pytest.raises(SystemExit, match="no fingerprint table"):
+        season.holdout_score(md, rp, warnings=_warnings())
+    assert not marker.exists()
+
+
+def test_holdout_crash_counts_as_the_one_run(fake_project, tmp_path, monkeypatch):
+    md, rp = _ready_holdout(fake_project, tmp_path)
+
+    real = season.warning_comparison
+
+    def boom(*a, **k):
+        raise RuntimeError("crash late in the run")
+    monkeypatch.setattr(season, "warning_comparison", boom)
+    with pytest.raises(RuntimeError):
+        season.holdout_score(md, rp, n_boot=10, warnings=_warnings())
+    tables = config.RESULTS / "tables"
+    assert (tables / season.HOLDOUT_STARTED).exists()
+    assert not (tables / season.HOLDOUT_RESULT).exists()
+    assert not list(tables.glob("holdout_2025_26*.csv"))                        # nothing published half-way
+    assert not list((config.RESULTS / "figures").glob("holdout_2025_26*")) if (config.RESULTS / "figures").exists() else True
+    monkeypatch.setattr(season, "warning_comparison", real)   # (undo() would also revert the fake project)
+    with pytest.raises(SystemExit, match="already started"):
+        season.holdout_score(md, rp, warnings=_warnings())
+
+
+def test_holdout_rehearsal_uses_a_development_winter_only(fake_project, tmp_path):
+    md, rp = _ready_holdout(fake_project, tmp_path)
+    cat_p = config.PROCESSED / "catalog_final.parquet"
+    pd.read_parquet(cat_p).assign(label_version=FINAL, warning_eligible=True).to_parquet(cat_p, index=False)
+    r = season.holdout_score(md, rp, n_boot=10, warnings=_warnings(), rehearse_winter=2024)
+    out_dir = config.RESULTS / "tables" / "rehearsal_2024"
+    assert (out_dir / "rehearsal_2024.json").exists() and r["rehearsal_winter"] == 2024
+    assert all(Path(t).parent == out_dir for t in r["tables"] + r["figures"])
+    assert not (config.RESULTS / "tables" / season.HOLDOUT_STARTED).exists()
+    assert not (config.RESULTS / "tables" / season.HOLDOUT_RESULT).exists()
+    with pytest.raises(SystemExit, match="development winter"):
+        season.holdout_score(md, rp, warnings=_warnings(), rehearse_winter=2025)
 
 
 def test_ablations_with_seeds_and_curves(fake_project):
@@ -324,11 +450,12 @@ def test_freeze_basis_route_to_the_holdout(fake_project, tmp_path):
     (md / "freeze_record.json").write_text(json.dumps(live.freeze_record(md, st_csv, {"label_version": FINAL})))
     _holdout_features()
     bp = config.RESULTS / "tables" / pipeline.FREEZE_BASIS
+    _bind(md, bp)
     proto.write_text("edited after the fact\n")                     # a changed protocol is refused
     with pytest.raises(SystemExit, match="revision protocol"):
-        season.holdout_score(md, bp, n_boot=10)
+        season.holdout_score(md, bp, n_boot=10, warnings=_warnings())
     proto.write_text("pre-registered protocol\n")
-    r = season.holdout_score(md, bp, n_boot=20)
+    r = season.holdout_score(md, bp, n_boot=20, warnings=_warnings())
     e = r["revision_endpoints"]
     assert e["primary_ap_60"]["methods"]["ssp"]["model_minus_this_ci95"][0] <= e["primary_ap_60"]["methods"]["ssp"]["model_minus_this"]
     assert isinstance(e["primary_ap_60"]["success"], bool) and "key_secondary_ap_180" in e

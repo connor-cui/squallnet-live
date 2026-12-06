@@ -187,6 +187,11 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     g2_path = config.RESULTS / "tables" / "g2_attempt1.json"
     g2 = json.loads(g2_path.read_text())
     assert g2["rows_used"]["evaluation"][0] > 0
+    # the rehearsal model is tiny; pretend it passed BEFORE the freeze, so the report the model is
+    # frozen with is byte for byte the one scored later (hash checked since 2026-12-06,
+    # AI-assisted (Claude), see ai_log.md)
+    g2["G2_pass_skill"] = True
+    g2_path.write_text(json.dumps(g2))
 
     # ---- Stage 3: freeze, then one live run ----
     import shutil
@@ -243,10 +248,17 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     write_metars(2025, ev25, config.HOLDOUT / "metar")
     run("build-features", "--holdout")
     out = capsys.readouterr().out
-    g2["G2_pass_skill"] = True          # the rehearsal model is tiny; pretend it passed to reach the end
-    g2_path.write_text(json.dumps(g2))
-    run("holdout-score", "--model-dir", str(config.FROZEN), "--g2-report", str(g2_path))
+    # preparation record with fingerprints, and the warning archive (empty here), as the real run needs
+    import hashlib
+    fps = [f"| {p.name} | `{hashlib.sha256(p.read_bytes()).hexdigest()}` |"
+           for p in sorted(config.HOLDOUT.iterdir()) if p.is_file()]
+    (config.RESULTS / "holdout_prep_record.md").write_text(
+        "| File | SHA-256 |\n|---|---|\n" + "\n".join(fps) + "\n", encoding="utf-8")
+    sbw = project / "sbw_2025.geojson"
+    sbw.write_text(json.dumps({"type": "FeatureCollection", "features": []}))
+    hs = ("holdout-score", "--model-dir", str(config.FROZEN), "--g2-report", str(g2_path), "--warnings", str(sbw))
+    run(*hs)
     h = json.loads((config.RESULTS / "tables" / "holdout_2025_26.json").read_text())
-    assert h["rows_used"][0] > 0 and "model" in h["methods"]
+    assert h["rows_used"][0] > 0 and "model" in h["methods"] and "nws_comparison" in h
     with pytest.raises(SystemExit):
-        run("holdout-score", "--model-dir", str(config.FROZEN), "--g2-report", str(g2_path))
+        run(*hs)

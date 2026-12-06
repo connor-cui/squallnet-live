@@ -16,6 +16,8 @@ Connor runs every function here on real data; Claude reads the outputs.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -172,12 +174,27 @@ def lamp_scores(df: pd.DataFrame, lamp_dir: Path, horizon_min: int = 60) -> tupl
     return pd.Series(out, index=df.index), stats
 
 
+def check_g2_report_hash(g2_report_sha256: str | None, freeze: dict) -> None:
+    """The report giving thresholds and endpoints must be byte for byte the one
+    the model was frozen with (freeze_record.json `g2_report_sha256`).
+    AI-assisted (Claude), 2026-12-06, see ai_log.md (method critique tier 1 #3)."""
+    want = freeze.get("g2_report_sha256")
+    if not want:
+        raise SystemExit("freeze record has no g2_report_sha256: cannot confirm which report the model was frozen with")
+    if g2_report_sha256 != want:
+        raise SystemExit(f"this G2 report is not the one in the freeze record; use {freeze.get('g2_report')}")
+
+
 def weekly_score(log_dirs, catalog: pd.DataFrame, coverage, g2_report: dict, freeze: dict, start, end,
-                 lamp_dir: Path | None = None, n_boot: int = 1000) -> dict:
+                 lamp_dir: Path | None = None, n_boot: int = 1000, g2_report_sha256: str | None = None) -> dict:
     check_label(catalog, freeze)
+    check_g2_report_hash(g2_report_sha256, freeze)
     sha = freeze["files_sha256"]["squallnet.pt"]
     if g2_report["model_sha256"] != sha:
         raise SystemExit("G2 report and freeze record are for different models")
+    if g2_report.get("basis") != "stage2_revision" and not g2_report.get("G2_pass_skill"):
+        # the primary endpoint (revision_endpoints) would come out empty
+        raise SystemExit("this report is neither a G2 pass nor a freeze basis: the primary endpoint would be empty")
     df = live_frame(log_dirs, catalog, coverage, sha, start, end, season_start=freeze["created_utc"])
     thr = dict(g2_report["thresholds_from_calibration"])
     res = {"window": [str(start), str(end)], "run_utc": _now(), "n_rows": len(df),
@@ -187,6 +204,8 @@ def weekly_score(log_dirs, catalog: pd.DataFrame, coverage, g2_report: dict, fre
         return res
     res.update(score_methods(df, thr, METHODS_LIVE, n_boot=n_boot))
     res["revision_endpoints"] = revision_endpoints(df, g2_report, "p_{h}", "gbm_p_{h}", n_boot=n_boot)
+    if g2_report.get("basis") == "stage2_revision" and not res["revision_endpoints"]:
+        raise SystemExit("primary endpoint came out empty; refusing to report a live score without it")
     if lamp_dir is not None:
         # LAMP on its own paired subset: gaps in the LAMP archive must not drop
         # rows from the other methods. IEM's archive may hold only 00/06/12/18Z
@@ -212,18 +231,72 @@ def weekly_score(log_dirs, catalog: pd.DataFrame, coverage, g2_report: dict, fre
 
 # ---------- holdout: scored ONCE ----------------------------------------------
 HOLDOUT_RESULT = "holdout_2025_26.json"
+# Crash safety (method critique tier 1 #2). AI-assisted (Claude), 2026-12-06, see ai_log.md.
+# The start marker is written after every check passes and before any holdout
+# value is read, so a run that crashes still counts as the one scoring run.
+HOLDOUT_STARTED = "holdout_2025_26.started.json"
+HOLDOUT_PREP_RECORD = "holdout_prep_record.md"
+
+
+def holdout_prep_fingerprints(record: Path | None = None) -> dict:
+    """{file name: sha256} from the fingerprint table of the holdout
+    preparation record (results/holdout_prep_record.md)."""
+    record = Path(record or config.RESULTS / HOLDOUT_PREP_RECORD)
+    if not record.is_file():
+        raise SystemExit(f"{record} is missing: the holdout files can't be checked against their preparation")
+    rows = re.findall(r"^\|\s*([^\s|]+)[^|]*\|\s*`([0-9a-f]{64})`\s*\|\s*$", record.read_text(encoding="utf-8"), re.M)
+    if not rows:
+        raise SystemExit(f"{record} has no fingerprint table")
+    return dict(rows)
+
+
+def check_holdout_fingerprints(record: Path | None = None) -> dict:
+    """Every file fingerprinted at preparation must exist unchanged. Reads
+    bytes only to hash them; reports file names, never contents."""
+    fps = holdout_prep_fingerprints(record)
+    bad = [n for n, want in fps.items()
+           if not (config.HOLDOUT / n).is_file() or _sha(config.HOLDOUT / n) != want]
+    if bad:
+        raise SystemExit(f"holdout files differ from the preparation record (or are missing): {bad}")
+    return fps
 
 
 def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | None = None,
-                  warnings: list | None = None, n_boot: int = 1000) -> dict:
+                  warnings: list | None = None, n_boot: int = 1000, rehearse_winter: int | None = None) -> dict:
     """Score the held-out 2025-26 winter exactly once: frozen model (every
     frozen file checked), G2 thresholds, every baseline, lead time, the DM test
-    and (if warnings are given) the NWS comparison, all in this one run."""
+    and the NWS comparison, all in this one run.
+
+    Crash-safe order (method critique tier 1 #2): every check first (frozen
+    files, the freeze record's report hash, the preparation fingerprints,
+    warnings given), then a start marker, then the computation, with tables
+    staged and moved into place just before the result JSON, which is written
+    last. `rehearse_winter` runs the same code path on a development winter
+    (e.g. 2024) into results/tables/rehearsal_<winter>/, with no marker and no
+    holdout file read."""
     from .live import verify_frozen
     from .pipeline import features_path, load_bundle, score_frame
-    out = config.RESULTS / "tables" / HOLDOUT_RESULT
-    if out.exists():
-        raise SystemExit(f"{out} exists: the holdout winter has already been scored. It is scored once.")
+    tables = config.RESULTS / "tables"
+    rehearsal = rehearse_winter is not None
+    if rehearsal:
+        if rehearse_winter in config.SPLITS["holdout"] or rehearse_winter in config.SPLITS.get("live", []):
+            raise SystemExit("a rehearsal uses a development winter, never the holdout or live winter")
+        out_dir = tables / f"rehearsal_{rehearse_winter}"
+        out, stem = out_dir / f"rehearsal_{rehearse_winter}.json", f"rehearsal_{rehearse_winter}"
+        title = f"REHEARSAL of the holdout code path on {rehearse_winter} (development data, not a result)"
+    else:
+        out_dir, out, stem = tables, tables / HOLDOUT_RESULT, "holdout_2025_26"
+        title = "Held-out winter 2025-26 (scored once)"
+        marker = tables / HOLDOUT_STARTED
+        if out.exists():
+            raise SystemExit(f"{out} exists: the holdout winter has already been scored. It is scored once.")
+        if marker.exists():
+            raise SystemExit(f"{marker} exists: a holdout scoring run already started "
+                             f"({json.loads(marker.read_text()).get('started_utc')}) and did not finish. "
+                             "It counts as the one run; record it in notebook.md. It is not rescored automatically.")
+    if warnings is None:
+        raise SystemExit("warnings are required: the NWS comparison is a registered secondary endpoint "
+                         "(results/stage2_revision_protocol.md section 4) and is computed in this one run")
     g2 = json.loads(Path(g2_report_path).read_text())
     if g2.get("model_sha256") != _sha(Path(model_dir) / "squallnet.pt"):
         raise SystemExit("model differs from the one in the G2 report")
@@ -238,10 +311,25 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     stations_csv = Path(stations_csv or (config.PROCESSED / "stations_v1.csv"))
     verify_frozen(Path(model_dir), stations_csv)
     freeze = json.loads((Path(model_dir) / "freeze_record.json").read_text())
-    hcat_p = config.HOLDOUT / "catalog_final.parquet"
-    hcat = pd.read_parquet(hcat_p)
+    check_g2_report_hash(_sha(Path(g2_report_path)), freeze)
+    if rehearsal:
+        winter = rehearse_winter
+        cat_all = pd.read_parquet(config.PROCESSED / "catalog_final.parquet")
+        hcat = cat_all[cat_all["winter"] == winter].reset_index(drop=True)
+        cov_p = config.PROCESSED / "onemin_coverage.parquet"
+    else:
+        winter = config.SPLITS["holdout"][0]
+        fingerprints = check_holdout_fingerprints()
+        hcat_p = config.HOLDOUT / "catalog_final.parquet"
+        check_label(pd.read_parquet(hcat_p, columns=["label_version"]), freeze)   # label column only
+        # every check has passed: from here on, the run counts as the one scoring run
+        tables.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"started_utc": _now(), "g2_report": Path(g2_report_path).name,
+                                      "model_sha256": g2["model_sha256"]}, indent=2))
+        hcat = pd.read_parquet(hcat_p)
+        cov_p = config.HOLDOUT / "onemin_coverage.parquet"
     check_label(hcat, freeze)
-    fp = features_path(config.SPLITS["holdout"][0])
+    fp = features_path(winter)
     m, g, cals = load_bundle(model_dir)
     df = score_frame(pd.read_parquet(fp), m, g, cals)
     from . import report
@@ -249,9 +337,19 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     meths = evaluate.methods(horizon=60)
     res = {"run_utc": _now(), "model_sha256": g2["model_sha256"], "features_sha256": _sha(fp),
            "label_version": freeze["label_version"], "g2_report": Path(g2_report_path).name,
+           "g2_report_sha256": freeze["g2_report_sha256"],
            "thresholds_from_calibration": thr, **score_methods(df, thr, meths, n_boot=n_boot)}
-    report.full_report(None, df, hcat, res, n_boot, 0, config.RESULTS / "tables", "holdout_2025_26",
-                       "Held-out winter 2025-26 (scored once)",
+    if rehearsal:
+        res["rehearsal_winter"] = winter
+    else:
+        res["prep_fingerprints_checked"] = sorted(fingerprints)
+    staging = out_dir / f".{stem}_staging"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    # full_report writes tables to its out_dir and the figure to out_dir/../figures,
+    # so both land inside the staging folder until the end
+    report.full_report(None, df, hcat, res, n_boot, 0, staging / "tables", stem, title,
                        thr180=g2["lead_time"]["thresholds_180_from_calibration"])
     common = df.dropna(subset=list(meths.values()))
     res["dm_brier_model_vs_lightgbm"] = evaluate.diebold_mariano(
@@ -259,13 +357,23 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
         pd.to_datetime(common["issue"], utc=True).dt.normalize(), common["weight"])
     res["revision_endpoints"] = revision_endpoints(df, g2, "model_p{h}", "gbm_p{h}", n_boot=n_boot)
     res["strict_onsets_in_winter"] = int(hcat["strict"].astype(bool).sum())
-    if warnings is not None:
-        st = pd.read_csv(stations_csv)
-        cov_p = config.HOLDOUT / "onemin_coverage.parquet"
-        res["nws_comparison"] = warning_comparison(
-            common.rename(columns={"model_p60": "p_60"}), hcat, warnings, st[st["covers_study"]],
-            coverage=pd.read_parquet(cov_p) if cov_p.exists() else None)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    st = pd.read_csv(stations_csv)
+    res["nws_comparison"] = warning_comparison(
+        common.rename(columns={"model_p60": "p_60"}), hcat, warnings, st[st["covers_study"]],
+        coverage=pd.read_parquet(cov_p) if cov_p.exists() else None)
+    # everything computed: move the staged tables into place, then write the result last
+    fig_dir = out_dir if rehearsal else config.RESULTS / "figures"
+    moved = {"tables": [], "figures": []}
+    for kind, dest_dir in (("tables", out_dir), ("figures", fig_dir)):
+        src = staging / kind
+        if not src.is_dir():
+            continue
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for f in sorted(src.iterdir()):
+            shutil.move(str(f), str(dest_dir / f.name))
+            moved[kind].append(str(dest_dir / f.name))
+    shutil.rmtree(staging)
+    res.update(moved)
     out.write_text(json.dumps(res, indent=2, default=str))
     return res
 
