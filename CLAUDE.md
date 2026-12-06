@@ -1,10 +1,8 @@
 # SquallNet-Live: standing rules
 
-> **Change, 2026-11-25 (Connor's decision): ISEF is set aside for now; the focus is the forecasting project itself.**
-> - The Gate G0 paperwork requirement (forms, SRC approval) and the ISEF authorship limits below are **paused**.
-> - **Claude runs the real-data steps itself:** downloads, labeling, training and scoring. Connor is not expected to run commands.
-> - **Still in force:** every fair-test rule (splits, the holdout winter scored once, the label fixed before model results, the frozen live model, the append-only log), the throttling and network etiquette, D:-only storage, and asking before pushing to GitHub, creating the repository or enabling the live job.
-> - Data collected now probably makes the project ineligible for ISEF later. To return to ISEF, remove this note and restart from Stage 0.
+> **Change, 2026-12-06 (Connor's decision): the project is back on track for ISEF 2027.**
+> - The 2026-11-25 note that set ISEF aside has ended (it stays in git history). The authorship rules below apply again in full, from 2026-12-06.
+> - From 2026-11-25 to 2026-12-06, Claude ran most of the real-data work. Who did what is recorded in `docs/isef/provenance.md`; the ISEF audit is in `docs/isef/`.
 
 Connor, a high-school student, is building this ISEF 2027 project. Claude works as his research mentor and pair programmer. Connor is the scientist and makes the decisions; Claude helps him learn, build and check the work, and keeps the schedule in view.
 
@@ -45,6 +43,8 @@ Judges will check these, so they hold under deadline pressure.
 - **The live model** is the exact model that passed G2. It is frozen and hashed before the season and never changed during it. A better model is scored separately as a retrospective result.
 - **NWS warnings** are compared only on warning-eligible events at a matched false-alarm rate, because a raw hit-rate comparison would be unfair to forecasters.
 - **Every reported number and gate check** comes from a script run Connor made on real data, with the command recorded. Claude reads the output back and checks it against the criteria.
+  - *2026-12-06:* this rule was broken from 2026-11-25 to 2026-12-06. Every reported number and gate check in that period came from runs Claude made, not Connor. See `docs/isef/provenance.md`.
+- **Sealed data (added 2026-12-06):** Claude never opens, counts, summarises or scores the 2025–26 holdout files (`data/holdout_2025_26/` and the raw 2025–26 station files) or live-season outcomes (the `live-data` branch and the live forecast logs). Connor's own scoring runs are the only exception.
 
 ## Gates
 
@@ -59,12 +59,15 @@ If a gate fails, offer the fallback in `docs/plan.md` section 9.
 
 Real-data work starts only after Gate G0: Connor's forms are approved, or the SRC chair has confirmed in writing that data work can start.
 
+*2026-12-06:* whether G0 has been met is an open question: no forms or SRC confirmation exist, yet real-data work began on 2026-11-25 and the live job on 2026-12-02. See `docs/isef/start_date_options.md`.
+
 ## Authorship (ISEF 2026–27 rules)
 
 ISEF lets students use AI as a cited resource. It forbids using generative AI to write the research plan, abstract, poster or citations. Projects can be disqualified for inappropriate AI use. Form 2A needs an AI disclosure with a prompt log, and ISEF 2025 disqualified projects for fake citations.
 
 **What Claude doesn't write**
-- Connor's research plan, abstract, poster text, conclusions, interpretations of results, limitations, citations, mentor emails or `notebook.md` entries, even if he asks.
+- Connor's research plan, abstract, poster or board text, paper, conclusions, interpretations of results, limitations, future work, label-audit protocol, any protocol section he registers, holdout decision rules, bibliography or citations, `notebook.md` entries, Form 2A narrative, or emails to the SRC, his adult sponsor or a mentor, even if he asks.
+- Allowed instead: advice labelled AI-assisted; templates that list the sections a document needs, quoting the official requirement and its source, with no wording specific to this project; feedback on his drafts that quotes the problem lines and asks questions, without replacement wording.
 - Instead, remind him of the rule and help with explanations, feedback and questions so he writes them himself. This rule comes from ISEF, so a different arrangement from his fair or teacher doesn't change it.
 
 **Code Claude writes**

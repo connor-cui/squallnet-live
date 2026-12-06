@@ -1,0 +1,27 @@
+AI-assisted (Claude), 2026-12-06, see `ai_log.md`.
+
+# ISEF alignment: progress
+
+Session prompt: `docs/isef_alignment_prompt.md`. If this session is compacted or resumed: re-read that prompt, then this file and `git log -15`, and continue from the first step not done. This file stands in for a `STATUS.md` (the repo has none).
+
+Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 → 7, then 9 → 10.
+
+| Step | Status | Files | Commit | Open questions / notes |
+|---|---|---|---|---|
+| 1 Restore rules | done | `CLAUDE.md`, `.gitignore`, `open_questions.md` | see `git log` (step 1 commit) | — |
+| 2 Provenance ledger | not started | `provenance.md` | | |
+| 3 Compliance audit | not started | `compliance_audit.md` | | |
+| 4 Start-date options | not started | `start_date_options.md` | | |
+| 8 Before holdout scoring | not started | `before_holdout_scoring.md` | | |
+| 5 Label-audit prep | not started | `label_audit_requirements.md`, code | | |
+| 11 Timeline | not started | `timeline.md` | | |
+| 6 Citations | not started | `citation_check.md` | | |
+| 7 Reproduction runs | not started | `reproduction_runs.md` | | |
+| 9 Lever scores | not started | section of `compliance_audit.md` | | |
+| 10 Judging prep | not started | `judging_prep.md` | | |
+
+## Conflicts and precedence notes
+
+- The prompt's pre-paste setup (a `.claude/settings.json` denying `git push` and reads of `data/holdout_2025_26/`) was not done: no such file exists (checked 2026-12-06). Claude is following both rules anyway; creating the file is Connor's step.
+- `CLAUDE.md` asks for say-back questions and an end-of-session recap; per the prompt, the say-back questions go into `judging_prep.md` and the final message replaces the recap.
+- Round 3: `results/challengers/compare_round3.json` (written 2026-12-04 04:41) is the finished decision run. A later attempt to build the round-3 diagnostic panel (`results/diagnostics/panel_round3.json`) never finished; that file does not exist. Under the restored rules Claude does not rerun it.

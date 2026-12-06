@@ -20,3 +20,9 @@ __pycache__/
 !live/log/
 !data/processed/
 !results/
+
+# ISEF audit (2026-12-06): private prompt-log index, never committed
+docs/isef/private/
+# Research files from 2026-12-05 that contain a Windows username path; keep them local
+docs/research/reports/SquallNet ISEF alignment prompt gaps.md
+docs/research/research_notes/SquallNet ISEF alignment prompt gaps/
