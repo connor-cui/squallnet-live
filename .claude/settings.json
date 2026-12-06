@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./data/holdout_2025_26/**)",
+      "Edit(./data/holdout_2025_26/**)",
+      "Write(./data/holdout_2025_26/**)",
+      "Read(./live/log/**)",
+      "Edit(./live/log/**)",
+      "Write(./live/log/**)",
+      "Write(./live/log_laptop/**)",
+      "Edit(./live/log_laptop/**)",
+      "Read(./live/log_laptop/**)",
+      "Bash(git checkout live-data:*)",
+      "Bash(git switch live-data:*)",
+      "Bash(git log live-data:*)",
+      "Bash(git show live-data:*)",
+      "Bash(git diff live-data:*)",
+      "Bash(git log origin/live-data:*)",
+      "Bash(git show origin/live-data:*)",
+      "Bash(git diff origin/live-data:*)"
+    ]
+  }
+}
