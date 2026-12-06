@@ -26,6 +26,7 @@ Design
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -39,7 +40,9 @@ from . import config
 from .dataset import HORIZONS
 
 DEV_WINTERS = config.SPLITS["train"] + config.SPLITS["calibrate"] + config.SPLITS["g2_check"]
-CACHE = Path(r"D:\claude\scratch\challenger_cache")
+# SQUALLNET_CACHE overrides the folder (Colab keeps it on Google Drive so runs resume);
+# AI-assisted (Claude), 2026-12-06, see ai_log.md
+CACHE = Path(os.environ.get("SQUALLNET_CACHE", r"D:\claude\scratch\challenger_cache"))
 OUT_DIR = config.RESULTS / "challengers"
 KEEP = ["station", "issue", "winter", "weight", "event_day"] + [f"y_{h}" for h in HORIZONS]
 

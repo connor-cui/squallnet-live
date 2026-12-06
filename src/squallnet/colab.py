@@ -122,3 +122,31 @@ def import_results(zips, dest: Path, check_columns: bool = True) -> int:
                 tmp.replace(target)
                 n += 1
     return n
+
+
+# ---------- experiment bundle (AI-assisted (Claude), 2026-12-06, see ai_log.md) ----------
+def experiment_files(root: Path) -> list[str]:
+    """Development-winter inputs the challenger experiments read: feature files,
+    the frozen catalog, and the derived columns that exist. Never holdout or
+    live files (refused even if present)."""
+    from . import config
+    root = Path(root)
+    dev = [w for w in (2020, 2021, 2022, 2023, 2024)
+           if w not in config.SPLITS["holdout"] and w not in config.SPLITS["live"]]
+    names = [f"data/processed/features_{w}.parquet" for w in dev] + ["data/processed/catalog_final.parquet"]
+    for sub, pat in (("features_x", "features_x_{w}.parquet"), ("features_x", "features_xn_{w}.parquet"),
+                     ("features_new", "features_new_{w}.parquet")):
+        for w in dev:
+            n = f"data/interim/{sub}/{pat.format(w=w)}"
+            if (root / n).exists():
+                names.append(n)
+    bad = [n for n in names if "holdout" in n or "live" in n.split("/")[-1]]
+    if bad:
+        raise ValueError(f"refusing sealed files in the experiment bundle: {bad}")
+    cat = root / "data/processed/catalog_final.parquet"
+    if cat.exists():
+        import pandas as pd
+        ws = set(pd.read_parquet(cat, columns=["winter"])["winter"].astype(int))
+        if ws - set(dev):
+            raise ValueError(f"catalog_final.parquet holds non-development winters {sorted(ws - set(dev))}")
+    return [n for n in names if (root / n).exists()]

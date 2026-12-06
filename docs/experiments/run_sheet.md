@@ -53,3 +53,16 @@ Each step lists what it needs. Times marked "not measured" are guesses from simi
 
 - Realistic gains from re-mixing the same inputs (about 0.005–0.01 AP) are below what five winters can detect (about 0.014–0.021). Expect "no detectable difference" for most AP comparisons; that's an honest result, not a failure. Each variant in `variants.md` has a mechanism check that can fail on its own, for example α's interval in the Hawkes layer, curve recovery in synthetic truth, or the gap difference in region transfer.
 - None of these runs touches the holdout. If you decide a challenger deserves a confirmatory test, that needs fresh data: a new region or earlier winters (round-2 report).
+
+## Running the overnight steps on Colab instead (steps 13–17)
+
+The laptop's CPU makes the neural-model steps slow. `notebooks/experiments_colab.ipynb` runs them on free Colab, and each fold and seed is cached on your Google Drive, so a disconnected session picks up where it stopped.
+
+1. Commit first. The bundle records the commit and refuses uncommitted code.
+   ```powershell
+   & $py -m squallnet.cli exp-bundle
+   ```
+2. Upload `D:\claude\scratch\squallnet_exp.zip` to My Drive, open the notebook in Colab, edit `TASKS` if you like, then Runtime > Run all.
+3. Afterwards, copy `My Drive/squallnet_exp_out/results/` into `results/challengers/` and `cache/` into `D:\claude\scratch\challenger_cache\`. Copy the commands from `log/` into `notebook.md`.
+
+The bundle contains only development-winter files: `colab.experiment_files` refuses anything from the holdout, and a catalog holding a sealed winter.

@@ -961,6 +961,16 @@ def cmd_transfer_region(a):
     print(f"-> {out}")
 
 
+
+def cmd_exp_bundle(a):
+    """Zip for running the experiments on Colab. AI-assisted (Claude), 2026-12-06, see ai_log.md."""
+    from .colab import experiment_files, make_bundle
+    out = Path(a.out)
+    names = make_bundle(config.ROOT, out, experiment_files(config.ROOT))
+    print(f"{len(names)} files -> {out} ({out.stat().st_size / 1e6:.1f} MB). Upload it to My Drive, "
+          "then run notebooks/experiments_colab.ipynb on Colab.")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1146,6 +1156,8 @@ def main(argv=None):
     p.add_argument("--names", required=True); p.add_argument("--seeds", default="0"); p.add_argument("--tag", required=True)
     p.add_argument("--rescale", choices=["none", "station_z"], default="none"); p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--new-features", action="store_true"); p.set_defaults(f=cmd_transfer_region)
+    p = sub.add_parser("exp-bundle", help="zip code + development inputs for notebooks/experiments_colab.ipynb")
+    p.add_argument("--out", default=r"D:\claude\scratch\squallnet_exp.zip"); p.set_defaults(f=cmd_exp_bundle)
     a = ap.parse_args(argv)
     a.f(a)
 
