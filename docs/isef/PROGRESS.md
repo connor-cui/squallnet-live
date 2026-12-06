@@ -18,7 +18,7 @@ Work order (from the prompt): 1 → 2 → 3 → 4, then 8 → 5 → 11, then 6 �
 | 6 Citations | done (out of order, to save the subagent's results before any compaction) | `citation_check.md` | `441bc1a` | 1,326 found = 182 confirmed + 3 corrected + 1 not found + 1,140 background |
 | 7 Reproduction runs | done | `reproduction_runs.md` | `9075a81` | Run times mostly unmeasured; training determinism unverified |
 | 9 Lever scores | done | `compliance_audit.md` (last section) | `689c819` | — |
-| 10 Judging prep | done | `judging_prep.md` | step 10 commit | 54 questions, no answers |
+| 10 Judging prep | done | `judging_prep.md` | `974e62f` | 54 questions, no answers |
 
 ## Conflicts and precedence notes
 
