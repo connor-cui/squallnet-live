@@ -48,9 +48,14 @@ LAGGED = [f"lag_{v}_s{k}" for k in (60, 120, 180) for v in ("ssp_mean", "ssp_sd"
 # cycle's f04 may not be posted at the issue time live (2026-12-06 audit). So the
 # usable cycle contributes forecast hours <= 3; older cycles (posted earlier) may use f04.
 MAX_FH_USABLE = 3
+# Matching tolerance per segment (minutes from the segment's middle). With the usable
+# cycle capped at f03 the latest valid time on offer is about issue + 100 min, so the
+# 120-180 window takes the latest available members (60 min tolerance); found by a
+# smoke check on one real day (2026-12-06), where a 45-min tolerance left it empty.
+SEG_TOL_MIN = {60: 45, 120: 45, 180: 60}
 NEW_COLS = UPSTREAM_TT + LIFT + LAGGED                        # model inputs
 ALL_COLS = NEW_COLS + SRC_COLS                                 # + Hawkes inputs
-VERSION = "newfeatures-v2"   # v2: usable cycle capped at f03 (latency)
+VERSION = "newfeatures-v3"   # v2: usable cycle capped at f03 (latency)
 OUT_DIR = config.INTERIM / "features_new"
 _MIN = 60_000_000_000
 DROP_LOOKBACK_MIN = 180
@@ -209,7 +214,7 @@ def lagged(points_by_station: dict, station, issue) -> dict:
                 continue
             cand = np.flatnonzero(ok)
             j = int(cand[np.argmin(np.abs(a["valid"][cand] - target))])
-            if abs(a["valid"][j] - target) > 45 * _MIN:            # no forecast hour near the segment
+            if abs(a["valid"][j] - target) > SEG_TOL_MIN[k] * _MIN:   # no forecast hour near the segment
                 continue
             ssp.append(a["ssp"][j])
             cs = a["hrrr_csnow"][j]

@@ -258,3 +258,5 @@ An independent review of today's code (`git diff 050a074..` on `src` and `tests`
    - the power simulation refuses `n_boot=0`;
    - bootstrap p-values count only finite replicates;
    - a docstring corrected.
+
+**V6 correction 2, 2026-12-06 (later):** a smoke check of `features-new` on one real development day (2021-11-12, output not kept) showed the 120–180 min lagged-HRRR columns were empty on every row. With the usable cycle capped at f03, no member was valid within 45 min of the window's middle. That window now takes the latest available members, valid at about issue + 100 min, with a 60-min tolerance (`SEG_TOL_MIN`). Version is now `newfeatures-v3`. The same check confirmed that `features-xn` rebuilt 356 filtered rows that day and that all 4,612 kept rows matched the feature file exactly.

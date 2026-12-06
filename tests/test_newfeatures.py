@@ -75,6 +75,7 @@ def test_lagged_members_use_usable_and_older_cycles():
     issue = T("2022-01-15 12:20")
     f = nf.lagged(p, "AAA", issue)
     assert np.isfinite(f["lag_ssp_mean_s60"]) and np.isfinite(f["ssp_trend_f1_f3"])
+    assert np.isfinite(f["lag_ssp_mean_s180"])               # last window not empty under the f03 cap (smoke-check bug)
     assert 0 <= f["lag_snow_frac_s120"] <= 1
 
 
