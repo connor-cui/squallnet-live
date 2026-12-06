@@ -468,3 +468,14 @@ def test_bias_threshold_gives_the_requested_alarm_count():
     y = np.zeros(100, bool); y[[99, 90, 50, 10]] = True               # 4 events
     thr = evaluate.bias_threshold(s, y, np.ones(100), 3.0)
     assert (s >= thr).sum() == 12
+
+
+# AI-assisted (Claude), 2026-12-06, see ai_log.md: audit item 6 (scorer provenance, row sets)
+def test_scorer_provenance_and_row_sets():
+    p = season.scorer_provenance()
+    assert set(p["files_sha256"]) >= {"season.py", "report.py", "evaluate.py"}
+    assert all(len(v) == 64 for v in p["files_sha256"].values())
+    assert "git_commit" in p
+    df = pd.DataFrame({"a": [0.1, None, 0.3], "b": [0.2, 0.2, None]})
+    r = season.row_sets(df, {"A": "a", "B": "b"})
+    assert r == {"all": 3, "complete_case": 1, "per_method_present": {"A": 2, "B": 2}}

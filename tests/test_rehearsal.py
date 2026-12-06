@@ -157,7 +157,7 @@ def test_full_dress_rehearsal(project, capsys, monkeypatch):
     run("g1-report")
 
     # ---- Stage 2: final lake rule, then the day sample ----
-    run("lake-tasks")
+    run("lake-tasks", "--lakes", str(project / "lakes.geojson"))   # fake lakes (2026-12-06 fix)
     lt = pd.read_csv(P / "lake_hrrr_tasks.csv", parse_dates=["cycle"])
     fake_hrrr_rows([(c, 1) for c in lt["cycle"]], {}, lake_cold=True).to_parquet(
         config.RAW_HRRR / "lake_all.parquet", index=False)

@@ -30,3 +30,23 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   & $py -m squallnet.cli challenger-compare --names "lgbm_x,lgbm_mono_x,lgbm_add_x,lgbm_aux_x,lgbm_tuned" --extended unfiltered --seeds 0,1,2 --n-boot 2000 --tag round3_unfiltered_s3
   ```
 - **Old result kept for comparison:** `results/challengers/compare_round3.json` is the 2026-12-04 run on the leaky columns. Claude made that run, so it is exploratory and possibly optimistic, and must not be cited as a result.
+
+---
+
+## V2. Paired comparison: day-block bootstrap, or day-swap permutation test (audit item 9)
+
+- **Module:** `src/squallnet/devstats.py`. **Tests:** `tests/test_devstats.py`.
+- **Variant A, paired day-block bootstrap:** gives percentile and BCa intervals. This is what the project already uses; BCa is new.
+- **Variant B, day-swap permutation test:** a different null model (the two forecasts are exchangeable within each day).
+- **Why both are feasible:** both run in minutes on cached predictions. They answer slightly different questions: A gives an interval for the size of the gain, B a test of whether the two models are exchangeable. When they disagree, that disagreement is itself worth reporting. The Brier difference also gets a Diebold–Mariano test with a Newey–West (HAC) variance, because consecutive storm days are not independent.
+- **Test (Connor):**
+  ```powershell
+  & $py -m squallnet.cli dev-pair --a v1 --b lgbm_tuned --horizon 60
+  ```
+  ```powershell
+  & $py -m squallnet.cli dev-ledger
+  ```
+  ```powershell
+  & $py -m squallnet.cli dev-power --a v1 --b ssp --horizon 60 --event-days 17,34,51,85
+  ```
+  `dev-power` also runs a null version: it swaps the two models at random within each day. That version's rejection rate should come out near 0.05; if it doesn't, the test itself is miscalibrated.

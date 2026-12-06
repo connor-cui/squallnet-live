@@ -261,6 +261,34 @@ def check_holdout_fingerprints(record: Path | None = None) -> dict:
     return fps
 
 
+
+def scorer_provenance() -> dict:
+    """Which code scored: git commit, whether src/ had uncommitted changes, and
+    sha256 of the scoring files. AI-assisted (Claude), 2026-12-06, see ai_log.md
+    (audit item 6: a one-shot score must say exactly which scorer made it)."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    out = {"files_sha256": {f: _sha(here / f) for f in ("season.py", "report.py", "evaluate.py", "cli.py")
+                            if (here / f).exists()}}
+    try:
+        root = here.parent.parent
+        out["git_commit"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+                                           text=True, timeout=30).stdout.strip() or None
+        out["git_src_dirty"] = bool(subprocess.run(["git", "status", "--porcelain", "src"], cwd=root,
+                                                   capture_output=True, text=True, timeout=30).stdout.strip())
+    except Exception as e:                       # no git: still score, but say so
+        out["git_commit"], out["git_error"] = None, repr(e)
+    return out
+
+
+def row_sets(df: pd.DataFrame, meths: dict) -> dict:
+    """Rows scored: all, complete-case (every method present; used by the paired
+    comparisons) and rows with each method present. AI-assisted (Claude), 2026-12-06."""
+    cols = list(meths.values())
+    return {"all": int(len(df)), "complete_case": int(df.dropna(subset=cols).shape[0]),
+            "per_method_present": {k: int(df[c].notna().sum()) for k, c in meths.items() if c in df}}
+
+
 def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | None = None,
                   warnings: list | None = None, n_boot: int = 1000, rehearse_winter: int | None = None) -> dict:
     """Score the held-out 2025-26 winter exactly once: frozen model (every
@@ -325,7 +353,7 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
         # every check has passed: from here on, the run counts as the one scoring run
         tables.mkdir(parents=True, exist_ok=True)
         marker.write_text(json.dumps({"started_utc": _now(), "g2_report": Path(g2_report_path).name,
-                                      "model_sha256": g2["model_sha256"]}, indent=2))
+                                      "model_sha256": g2["model_sha256"], "scorer": scorer_provenance()}, indent=2))
         hcat = pd.read_parquet(hcat_p)
         cov_p = config.HOLDOUT / "onemin_coverage.parquet"
     check_label(hcat, freeze)
@@ -339,6 +367,8 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
            "label_version": freeze["label_version"], "g2_report": Path(g2_report_path).name,
            "g2_report_sha256": freeze["g2_report_sha256"],
            "thresholds_from_calibration": thr, **score_methods(df, thr, meths, n_boot=n_boot)}
+    res["scorer"] = scorer_provenance()
+    res["row_sets"] = row_sets(df, meths)
     if rehearsal:
         res["rehearsal_winter"] = winter
     else:

@@ -760,6 +760,47 @@ def cmd_challenger_compare(a):
     print(f"full result: results/challengers/compare_{a.tag}.json")
 
 
+
+def cmd_dev_ledger(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md (audit item 9)
+    from .devstats import ledger
+    t = ledger()
+    out = config.RESULTS / "challengers" / "ledger.csv"
+    t.to_csv(out, index=False)
+    print(t[["file", "horizon", "candidate", "minus_reference", "p_one_sided", "holm_project", "bh_project",
+             "extended_inputs_regime_leak"]].to_string(index=False))
+    print(f"-> {out}")
+
+
+def cmd_dev_power(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md (audit item 4)
+    from . import devstats as ds
+    ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
+    df = ds.dev_scores([a.a, a.b], horizon=a.horizon, extended=ext)
+    days = tuple(int(x) for x in a.event_days.split(","))
+    res = [ds.power_by_resampling(df, a.a, a.b, y_col=f"y_{a.horizon}", event_days=days, n_sim=a.n_sim,
+                                  n_boot=a.n_boot, seed=a.seed, null=nl) for nl in (False, True)]
+    t = pd.concat(res, ignore_index=True)
+    out = config.RESULTS / "tables" / f"power_{a.a}_vs_{a.b}_{a.horizon}.csv".replace("@", "at").replace("#", "s")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    t.to_csv(out, index=False)
+    print(t.to_string(index=False))
+    print(f"-> {out}")
+
+
+def cmd_dev_pair(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: BCa interval, day-swap test, HAC DM for one pair
+    from . import devstats as ds
+    ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
+    df = ds.dev_scores([a.a, a.b], horizon=a.horizon, extended=ext)
+    y, w = df[f"y_{a.horizon}"].to_numpy(bool), df["weight"].to_numpy(float)
+    res = {"pair": [a.a, a.b], "horizon": a.horizon, "rows": len(df),
+           "bootstrap": ds.block_bootstrap_diff(y, w, df[a.a], df[a.b], df["day"], n_boot=a.n_boot),
+           "day_swap": ds.day_swap_test(y, w, df[a.a], df[a.b], df["day"], n_perm=a.n_boot),
+           "dm_brier_hac_lag1": ds.dm_hac((df[a.a] - y) ** 2, (df[a.b] - y) ** 2, df["day"], w, lag=1)}
+    print(json.dumps(res, indent=1, default=str))
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -905,6 +946,17 @@ def main(argv=None):
     p.add_argument("--seeds", default="0"); p.add_argument("--n-boot", type=int, default=2000)
     p.add_argument("--tag", required=True); p.add_argument("--family", help="comma list for the Holm family")
     p.add_argument("--decision-run", action="store_true"); p.set_defaults(f=cmd_challenger_compare)
+    p = sub.add_parser("dev-ledger", help="every challenger test so far, project-wide Holm/BH")
+    p.set_defaults(f=cmd_dev_ledger)
+    for nm, fn in (("dev-power", cmd_dev_power), ("dev-pair", cmd_dev_pair)):
+        p = sub.add_parser(nm); p.add_argument("--a", required=True); p.add_argument("--b", required=True)
+        p.add_argument("--horizon", type=int, default=60)
+        p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="none")
+        p.add_argument("--n-boot", type=int, default=200 if nm == "dev-power" else 2000)
+        p.set_defaults(f=fn)
+        if nm == "dev-power":
+            p.add_argument("--event-days", default="17,34,51,85"); p.add_argument("--n-sim", type=int, default=200)
+            p.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     a.f(a)
 
