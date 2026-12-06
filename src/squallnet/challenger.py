@@ -286,10 +286,43 @@ def _spl(init: str):
 SPLINES = {"spline_ssp": _spl("ssp"), "spline_flat": _spl("flat")}
 CANDIDATES.update(SPLINES)
 
+
+# New physical evidence (round-2 plan steps 5-7; docs/experiments/variants.md V6).
+# Need load_frames(new_features=True). newfeatures.py is hashed into the key.
+def _new(kind: str):
+    def fit_fn(train, valid, seed):
+        from .features import INGREDIENTS, TRIGGER
+        from .newfeatures import NEW_COLS
+        if kind == "lgbm":
+            g = TunedGBM(seed=seed)
+            g.features = list(INGREDIENTS + TRIGGER) + list(NEW_COLS)
+            return g.fit(train, valid)
+        if kind == "spline":
+            from .splinehazard import SplineConfig, fit_spline
+            return fit_spline(train, valid, SplineConfig(seed=seed, init="ssp", trigger=list(TRIGGER) + list(NEW_COLS)),
+                              log=lambda *_: None)
+        raise ValueError(kind)
+    fit_fn._extra_code = ("newfeatures.py", "splinehazard.py")
+    fit_fn._opts = {"kind": f"new_{kind}"}
+    return fit_fn
+
+
+NEWEVIDENCE = {"lgbm_new": _new("lgbm"), "spline_ssp_new": _new("spline")}
+CANDIDATES.update(NEWEVIDENCE)
+
 # ---------- running ---------------------------------------------------------
-def load_frames(winters=DEV_WINTERS, extended: bool = False) -> dict:
+def load_frames(winters=DEV_WINTERS, extended: bool = False, new_features: bool = False) -> dict:
     """Development feature frames. extended=True joins the round-3 columns of
-    features_x (same rows; the frame hash ignores them, so earlier caches stay valid)."""
+    features_x (same rows; the frame hash ignores them, so earlier caches stay valid).
+    new_features=True (AI-assisted (Claude), 2026-12-06) joins newfeatures.py columns."""
+    fr = _load_frames(winters, extended)
+    if new_features:
+        from .newfeatures import join_new
+        fr = {w: join_new(d, w) for w, d in fr.items()}
+    return fr
+
+
+def _load_frames(winters, extended) -> dict:
     from .pipeline import features_path
     _guard(winters)
     if extended == "unfiltered":     # AI-assisted (Claude), 2026-12-06: leak-free regime columns
@@ -338,7 +371,10 @@ def _frame_sha(df: pd.DataFrame) -> str:
         # round-3 extended columns are derived from files already hashed into the
         # round-3 recipes (features_x.py); the base columns identify the frame
         from .features_x import REGIME_COLS, lead_columns
+        from .newfeatures import ALL_COLS as NEW_COLS
         x = set(REGIME_COLS) | set(lead_columns())
+        nx = set(NEW_COLS) & set(df.columns)
+        x |= nx
         base = df[[c for c in df.columns if c not in x]] if x & set(df.columns) else df
         v = pd.util.hash_pandas_object(base, index=False).to_numpy()
         h = hashlib.sha256(v.tobytes())
@@ -352,6 +388,12 @@ def _frame_sha(df: pd.DataFrame) -> str:
             xc = sorted(x & set(df.columns))
             if xc:
                 h.update(pd.util.hash_pandas_object(df[xc], index=False).to_numpy().tobytes())
+        # newfeatures columns (2026-12-06): excluded from the base hash so existing
+        # candidates keep their keys; their version and values join the key here
+        nver = df.attrs.get("new_version")
+        if nver and nx:
+            h.update(str(nver).encode())
+            h.update(pd.util.hash_pandas_object(df[sorted(nx)], index=False).to_numpy().tobytes())
         _FRAME_SHA[key] = (df, h.hexdigest())
     return _FRAME_SHA[key][1]
 

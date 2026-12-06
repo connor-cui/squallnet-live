@@ -751,7 +751,7 @@ def cmd_features_xn(a):
 def cmd_challenger_compare(a):
     from . import challenger
     ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
-    frames = challenger.load_frames(extended=ext)
+    frames = challenger.load_frames(extended=ext, new_features=a.new_features)
     seeds = tuple(int(x) for x in a.seeds.split(","))
     fam = tuple(a.family.split(",")) if a.family else None
     res = challenger.compare(a.names.split(","), frames=frames, seeds=seeds, n_boot=a.n_boot, tag=a.tag,
@@ -827,6 +827,40 @@ def cmd_hybrid_stack(a):
     out = config.RESULTS / "challengers" / f"stack_{a.tag}.json"
     out.write_text(json.dumps(res, indent=1, default=str))
     print(json.dumps(res["horizons"], indent=1, default=str))
+    print(f"-> {out}")
+
+
+
+def cmd_features_new(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md (round-2 plan steps 5-7)
+    from .newfeatures import build_winter
+    build_winter(a.winter)
+
+
+def cmd_hawkes_layer(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md: Hawkes layer on a cached base model, leave-one-winter-out
+    from . import challenger, devstats as ds, hawkes as hk
+    from .evaluate import average_precision
+    frames = challenger.load_frames(new_features=True)
+    b, sd = challenger._parse(a.base)
+    if not challenger.is_cached(b, frames, sd):
+        raise SystemExit(f"{a.base} is not cached; run challenger-compare first (this command never trains)")
+    oof = challenger.oof_predictions(b, frames, sd, log=lambda *_: None)
+    df = pd.concat([frames[w] for w in sorted(frames)], ignore_index=True)
+    P = oof[[f"p{h}" for h in hk.HZ]].to_numpy(float)
+    adj, fits = hk.leave_one_winter_out(df, P)
+    res = {"run_utc": datetime.now(timezone.utc).isoformat(), "base": a.base, "fits_per_test_winter": fits,
+           "alpha_ci95_all_winters": hk.alpha_interval(df, P, n_boot=a.n_boot_alpha), "horizons": {}}
+    day = pd.to_datetime(df["issue"], utc=True).dt.normalize()
+    for k, h in enumerate(hk.HZ):
+        if h not in (60, 180):
+            continue
+        y, w = df[f"y_{h}"].to_numpy(bool), df["weight"].to_numpy(float)
+        res["horizons"][str(h)] = {"ap_base": average_precision(P[:, k], y, w), "ap_hawkes": average_precision(adj[:, k], y, w),
+                                   "hawkes_minus_base": ds.block_bootstrap_diff(y, w, adj[:, k], P[:, k], day, n_boot=a.n_boot)}
+    out = config.RESULTS / "challengers" / f"hawkes_{a.base.replace('@', 'at').replace('#', 's')}.json"
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps({k: res[k] for k in ("alpha_ci95_all_winters", "horizons")}, indent=1, default=str))
     print(f"-> {out}")
 
 
@@ -974,6 +1008,7 @@ def main(argv=None):
     p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="unfiltered")
     p.add_argument("--seeds", default="0"); p.add_argument("--n-boot", type=int, default=2000)
     p.add_argument("--tag", required=True); p.add_argument("--family", help="comma list for the Holm family")
+    p.add_argument("--new-features", action="store_true", help="join newfeatures.py columns (needed by *_new)")
     p.add_argument("--decision-run", action="store_true"); p.set_defaults(f=cmd_challenger_compare)
     p = sub.add_parser("dev-ledger", help="every challenger test so far, project-wide Holm/BH")
     p.set_defaults(f=cmd_dev_ledger)
@@ -992,6 +1027,11 @@ def main(argv=None):
     p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="none")
     p.add_argument("--frailty", action="store_true"); p.add_argument("--n-boot", type=int, default=1000)
     p.add_argument("--tag", required=True); p.set_defaults(f=cmd_hybrid_stack)
+    p = sub.add_parser("features-new", help="travel-time, lift and lagged-HRRR columns for one development winter")
+    p.add_argument("--winter", type=int, required=True); p.set_defaults(f=cmd_features_new)
+    p = sub.add_parser("hawkes-layer", help="Hawkes layer on a cached base model (never trains)")
+    p.add_argument("--base", default="v1"); p.add_argument("--n-boot", type=int, default=1000)
+    p.add_argument("--n-boot-alpha", type=int, default=100); p.set_defaults(f=cmd_hawkes_layer)
     a = ap.parse_args(argv)
     a.f(a)
 

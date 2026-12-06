@@ -105,6 +105,12 @@ def fake_hrrr_rows(cycles_fh, events_all, lake_cold=False):
                    "UGRD:10 m above ground": 6.0, "VGRD:10 m above ground": -2.0,
                    "VIS:surface": 2000.0 if near else 16000.0, "GUST:surface": 15.0,
                    "REFC:entire atmosphere": 35.0 if near else 5.0, "CSNOW:surface": 1.0, "PRATE:surface": 0.0}
+            # neighbourhood columns the extraction has written since 2026-11-27 (without them every
+            # complete-case comparison drops all rows); added to the fake world 2026-12-06
+            for r_km in (10, 25):
+                row[f"VIS:surface:nmin{r_km}"] = (1500.0 if near else 15000.0)
+                row[f"REFC:entire atmosphere:nmax{r_km}"] = 40.0 if near else 8.0
+                row[f"CSNOW:surface:nmax{r_km}"] = 1.0
             for p, z, tk in ((1000, 120, 271.0), (925, None, 266.0), (850, 1470, 258.0 if not lake_cold else 250.0),
                              (700, 2980, 248.0)):
                 row[f"TMP:{p} mb"] = tk - (3 if near else 0)

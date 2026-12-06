@@ -101,3 +101,34 @@ Source of the plan: `docs/research/reports/SquallNet method combinations and new
   ```powershell
   & $py -m squallnet.cli hybrid-stack --names "v1,lgbm_tuned" --kind logistic_stack --extended unfiltered --frailty --tag v1_tuned_stack_frailty
   ```
+
+---
+
+## V6. New physical evidence: arrival counts as model inputs, or a Hawkes layer; used by LightGBM, or by the spline hazard (plan steps 5–7)
+
+- **Modules:** `src/squallnet/newfeatures.py` (travel-time arrivals, station-network lift, lagged HRRR) and `src/squallnet/hawkes.py`. **Tests:** `tests/test_newfeatures.py` (includes a leakage test that scrambles the future, and a check that the leakage test catches a feature that peeks ahead) and `tests/test_hawkes.py` (recovers a planted excitation and line speed). **Candidates:** `lgbm_new`, `spline_ssp_new`. **Commands:** `features-new`, `hawkes-layer`.
+- **Data:** only data already on disk (METAR files and HRRR station points). Values use only data available at the issue time. Upstream sources are METAR/SPECI spells, never catalog onsets.
+- **Variant pair A, where the arrival information enters:**
+  - **A1, as model inputs:** counts of projected arrivals per forecast segment (`up_tt_n_*`) and the nearest ETA.
+  - **A2, as a Hawkes layer:** three parameters (α, line-speed factor s, timing spread σ) multiply a cached base model's per-segment hazard by (1 + α × expected arrivals). Fitted leave-one-winter-out. Never retrains the base.
+- **Why both are feasible:** A1 lets a flexible model use arrivals however it likes. A2 is a three-parameter physical statement that can fail on its own terms: α's interval should exclude 0 and s should come out near 0.5–1.5 if lines really move with the 0–2 km wind. A2 runs in minutes on a cached base; A1 needs refits.
+- **Variant pair B, which model uses the new inputs:**
+  - **B1, `lgbm_new`:** LightGBM, minutes per fold.
+  - **B2, `spline_ssp_new`:** the spline hazard with the new columns in its trigger, about one v1 fit per fold.
+- **Why both are feasible:** B1 shows whether the evidence carries signal at all. B2 shows whether the interpretable model can use it.
+- **Mechanism checks (no AP needed):**
+  - Spearman(p60, p180) should fall if lagged HRRR and arrival timing make the model lead-time aware.
+  - The share of false alarms on the top five storm days should fall if lift and arrival timing separate the clusters.
+- **Test (Connor):** first build the columns (one run per winter, roughly a `build-features` run each; not timed):
+  ```powershell
+  foreach ($w in 2020..2024) { & $py -m squallnet.cli features-new --winter $w }
+  ```
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "lgbm_new,lgbm_tuned" --extended none --new-features --seeds 0,1,2 --n-boot 2000 --tag new_lgbm_s3
+  ```
+  ```powershell
+  & $py -m squallnet.cli challenger-compare --names "spline_ssp_new,spline_ssp" --extended none --new-features --seeds 0,1,2 --n-boot 2000 --tag new_spline_s3
+  ```
+  ```powershell
+  & $py -m squallnet.cli hawkes-layer --base v1
+  ```
