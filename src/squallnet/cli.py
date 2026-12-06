@@ -971,6 +971,19 @@ def cmd_exp_bundle(a):
           "then run notebooks/experiments_colab.ipynb on Colab.")
 
 
+
+def cmd_hrrr_latency(a):
+    # AI-assisted (Claude), 2026-12-06, see ai_log.md (audit item 8: f04 latency)
+    from . import hrrrlatency as hl
+    from .netclient import PoliteClient
+    df = hl.measure(PoliteClient(), days=a.days, every_h=a.every_h)
+    out = config.RESULTS / "tables" / f"hrrr_latency_{datetime.now(timezone.utc):%Y%m%d}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out, index=False)
+    print(json.dumps(hl.summary(df), indent=1))
+    print(f"-> {out}")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1158,6 +1171,9 @@ def main(argv=None):
     p.add_argument("--new-features", action="store_true"); p.set_defaults(f=cmd_transfer_region)
     p = sub.add_parser("exp-bundle", help="zip code + development inputs for notebooks/experiments_colab.ipynb")
     p.add_argument("--out", default=r"D:\claude\scratch\squallnet_exp.zip"); p.set_defaults(f=cmd_exp_bundle)
+    p = sub.add_parser("hrrr-latency", help="HRRR wrfsfc posting latency from the AWS listing (metadata only)")
+    p.add_argument("--days", type=int, default=7); p.add_argument("--every-h", type=int, default=1)
+    p.set_defaults(f=cmd_hrrr_latency)
     a = ap.parse_args(argv)
     a.f(a)
 

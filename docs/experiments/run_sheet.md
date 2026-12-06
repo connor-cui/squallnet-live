@@ -41,6 +41,7 @@ Each step lists what it needs. Times marked "not measured" are guesses from simi
 | 15 | Physics-offset LightGBM, cross-fitted v1 offset (V3) — overnight or Colab | — | `& $py -m squallnet.cli challenger-compare --names "hyb_offset_v1" --extended none --seeds 0,1,2 --tag hyb_offset_v1_s3` | about 2.3 h per seed |
 | 16 | Region transfer, raw and station-rescaled (V8) — overnight | — | `& $py -m squallnet.cli transfer-region --names "spline_ssp,lgbm_tuned" --tag region_raw_s0` then the same with `--rescale station_z --tag region_z_s0` | spline: 25 fits per run |
 | 17 | Spline with new evidence (V6) — overnight | steps 2, 13 | `& $py -m squallnet.cli challenger-compare --names "spline_ssp_new,spline_ssp" --extended none --new-features --seeds 0,1,2 --tag new_spline_s3` | about 3.5 h |
+| 17b | HRRR f04 posting latency (audit item 8) | network (one request per cycle, polite) | `& $py -m squallnet.cli hrrr-latency --days 7` | about 6 min for 168 cycles at 2 s per request |
 | 18 | Human label review list (V7) | v1 cached | `& $py -m squallnet.cli review-queue --base v1` | seconds. Review blind, before opening the key file |
 
 ## After each run
