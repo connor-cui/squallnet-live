@@ -986,6 +986,39 @@ def cmd_hrrr_latency(a):
     print(f"-> {out}")
 
 
+def cmd_verify_extras(a):
+    # AI-assisted (Claude), 2026-12-07, see ai_log.md (round-3 report, Phase 1 step 1.8)
+    from . import challenger, verifyplus as vp
+    fr = challenger.load_frames(sorted(set(a.train_winters) | {a.eval_winter}))     # refuses holdout/live
+    if a.eval_winter in a.train_winters:
+        raise SystemExit("the evaluation winter must not be a training winter")
+    train = pd.concat([fr[w] for w in a.train_winters], ignore_index=True)
+    ev = fr[a.eval_winter]
+    prob = {}
+    if a.scores:
+        sc = pd.read_parquet(a.scores)
+        if "winter" in sc and set(sc["winter"].unique()) - {a.eval_winter}:
+            raise SystemExit(f"--scores must hold only winter {a.eval_winter}")
+        for spec in a.prob_col or []:
+            name, col = spec.split("=", 1)
+            prob[name] = f"prob_{name}"
+            sc = sc.rename(columns={col: prob[name]})
+        key = ["station", "issue"]
+        sc["issue"] = pd.to_datetime(sc["issue"], utc=True)
+        ev = ev.assign(issue=pd.to_datetime(ev["issue"], utc=True)).merge(
+            sc[key + list(prob.values())], on=key, how="inner")
+    res = vp.dev_extras(train, ev, prob, ycol=f"y_{a.horizon}", n_boot=a.n_boot, seed=a.seed)
+    res["run_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    res["command"] = "verify-extras " + " ".join(f"{k}={v}" for k, v in sorted(vars(a).items()) if k != "f")
+    out = config.RESULTS / "tables" / f"verify_extras_{a.eval_winter}_y{a.horizon}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps({k: {m: {x: v for x, v in r.items() if x != "consistency_bars"}
+                          for m, r in res[k].items()} if k == "methods" else res[k]
+                      for k in res}, indent=1, default=str))
+    print(f"-> {out}")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1181,6 +1214,15 @@ def main(argv=None):
     p = sub.add_parser("hrrr-latency", help="HRRR wrfsfc posting latency from the AWS listing (metadata only)")
     p.add_argument("--days", type=int, default=7); p.add_argument("--every-h", type=int, default=1)
     p.set_defaults(f=cmd_hrrr_latency)
+    p = sub.add_parser("verify-extras", help="climatology reference, calibrated SSP, BSS intervals (day and "
+                       "episode blocks) and reliability consistency bars on one development winter")
+    p.add_argument("--eval-winter", type=int, required=True, help="a development winter, e.g. 2024")
+    p.add_argument("--train-winters", type=int, nargs="+", default=[2020, 2021, 2022])
+    p.add_argument("--horizon", type=int, default=60, choices=[30, 60, 120, 180])
+    p.add_argument("--scores", help="optional parquet of model probabilities for the eval winter (station, issue, ...)")
+    p.add_argument("--prob-col", action="append", help="NAME=COLUMN in --scores; repeatable")
+    p.add_argument("--n-boot", type=int, default=1000); p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(f=cmd_verify_extras)
     a = ap.parse_args(argv)
     a.f(a)
 
