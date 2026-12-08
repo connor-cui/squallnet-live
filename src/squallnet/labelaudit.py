@@ -20,6 +20,17 @@ in `handcheck.py`:
   builder and by `results`, which refuses to run until every id has a verdict.
 - Development winters only (2020-21 to 2024-25); the holdout is never sampled.
 
+Additions (AI-assisted (Claude), 2026-12-07, see ai_log.md; round-3 research
+report, Phase 1 step 1.4):
+- A second human rater ("b") judges the same ids in a separate file, so
+  agreement between two people (Cohen's kappa and Gwet's AC1) can be reported.
+  An AI's verdicts never count as the second rater.
+- The draw records the size of each pool it sampled from (strict events,
+  non-strict drops, eligible random station-hours, and radar skips per kind),
+  so `results` can estimate recall: of all true squalls in the development
+  winters, the share the label caught. Pools and estimator are documented in
+  `recall_estimate`.
+
 Nothing here is run on real data by Claude. Connor runs the draw with his
 own seed (see docs/isef/label_audit_requirements.md).
 """
@@ -38,6 +49,8 @@ from .handcheck import VERDICTS, wilson
 
 FROZEN_LABEL = "final-df7aa4e7ceb3"
 KINDS = ("event", "nonstrict", "random")
+CATEGORIES = ("squall", "not_squall", "unsure")
+RATERS = ("connor", "b")
 MAP_COLUMNS = ["blind_id", "kind", "station", "onset", "event_class", "strict", "label_version"]
 VERDICT_COLUMNS = ["blind_id", "verdict", "note", "checked_at_utc"]
 
@@ -49,6 +62,7 @@ def audit_paths() -> dict:
             "ids": vis / "audit_ids.csv",                    # blind ids only, in judging order
             "record": vis / "draw_record.json",              # seed, counts, hashes; no event information
             "verdicts": vis / "verdicts.csv",
+            "verdicts_b": vis / "verdicts_rater_b.csv",      # second human rater, same ids
             "map": hidden / "hidden_map.csv",                # do not open until every verdict is in
             "skipped": hidden / "radar_skipped.csv",
             "panels": config.RESULTS / "label_audit_panels",
@@ -69,6 +83,28 @@ def _far_from(st: str, t: pd.Timestamp, by_station: dict, hours: float) -> bool:
     if on is None or not len(on):
         return True
     return bool((np.abs(on - t.to_datetime64()) > np.timedelta64(int(hours * 60), "m")).all())
+
+
+def _far_mask(stations: pd.Series, times: pd.Series, by_station: dict, hours: float) -> np.ndarray:
+    """Vectorised _far_from: True where no catalogued drop at that station lies
+    within `hours` of the time."""
+    tol = np.timedelta64(int(hours * 60), "m")
+    t_all = pd.to_datetime(times, utc=True).dt.tz_convert(None).to_numpy("datetime64[m]")
+    out = np.ones(len(t_all), bool)
+    st = np.asarray(stations)
+    for s, on in by_station.items():
+        sel = np.flatnonzero(st == s)
+        if not len(sel) or not len(on):
+            continue
+        on = np.sort(on)
+        t = t_all[sel]
+        k = np.searchsorted(on, t)
+        near = np.zeros(len(t), bool)
+        for j in (k - 1, k):
+            ok = (j >= 0) & (j < len(on))
+            near[ok] |= np.abs(on[j[ok]] - t[ok]) <= tol
+        out[sel] = ~near
+    return out
 
 
 def draw(catalog: pd.DataFrame, coverage: pd.DataFrame | None, stations: list, seed: int,
@@ -106,6 +142,8 @@ def draw(catalog: pd.DataFrame, coverage: pd.DataFrame | None, stations: list, s
             got += 1
         return got
 
+    pool = {"event": int(len(pools["event"])), "nonstrict": int(len(pools["nonstrict"])),
+            "random_station_hours": 0}
     for k, kind in enumerate(("event", "nonstrict")):
         n = (n_events, n_nonstrict)[k]
         if n:
@@ -126,6 +164,8 @@ def draw(catalog: pd.DataFrame, coverage: pd.DataFrame | None, stations: list, s
         cand = pd.DataFrame({"station": cov["station"],
                              "onset": cov["hour"] + pd.to_timedelta(minutes, unit="m"),
                              "event_class": "none", "strict": False})
+        pool["random_station_hours"] = int(_far_mask(cand["station"], cand["onset"], by_station,
+                                                     clear_hours).sum())
         got = take("random", cand, n_random, rng,
                    accept=lambda r: _far_from(r["station"], r["onset"].tz_convert(None), by_station, clear_hours))
         if got < n_random:
@@ -135,7 +175,12 @@ def draw(catalog: pd.DataFrame, coverage: pd.DataFrame | None, stations: list, s
     m["blind_id"] = [f"C{k + 1:03d}" for k in range(len(m))]
     m["onset"] = m["onset"].map(lambda t: pd.Timestamp(t).isoformat())
     m["label_version"] = label_version
-    return m[MAP_COLUMNS], pd.DataFrame(skipped, columns=["kind", "station", "onset"])
+    sk = pd.DataFrame(skipped, columns=["kind", "station", "onset"])
+    out = m[MAP_COLUMNS].copy()
+    pool["radar_skipped"] = {k: int((sk["kind"] == k).sum()) for k in KINDS}
+    pool["drawn"] = {k: int((out["kind"] == k).sum()) for k in KINDS}
+    out.attrs["pool_sizes"] = pool                      # recorded by write_draw; used for recall
+    return out, sk
 
 
 def write_draw(hidden_map: pd.DataFrame, skipped: pd.DataFrame, seed: int, counts: dict,
@@ -153,7 +198,8 @@ def write_draw(hidden_map: pd.DataFrame, skipped: pd.DataFrame, seed: int, count
     rec = {"drawn_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": seed,
            "counts_requested": counts, "n_items": len(hidden_map), "n_radar_skipped": len(skipped),
            "label_version": str(hidden_map["label_version"].iloc[0]) if len(hidden_map) else None,
-           "catalog_sha256": _sha(catalog_path), "hidden_map_sha256": _sha(paths["map"])}
+           "catalog_sha256": _sha(catalog_path), "hidden_map_sha256": _sha(paths["map"]),
+           "pool_sizes": hidden_map.attrs.get("pool_sizes")}     # counts only, no event information
     paths["record"].write_text(json.dumps(rec, indent=2))
     return rec
 
@@ -167,15 +213,20 @@ def load_map(paths: dict | None = None) -> pd.DataFrame:
     return pd.read_csv(paths["map"])
 
 
-def record_verdict(blind_id: str, verdict: str, note: str = "", paths: dict | None = None) -> None:
-    """One verdict per id, in id order; the first verdict stands."""
+def record_verdict(blind_id: str, verdict: str, note: str = "", paths: dict | None = None,
+                   rater: str = "connor") -> None:
+    """One verdict per id, in id order; the first verdict stands. rater "b" is
+    the second human rater, who judges the same ids into a separate file."""
     paths = paths or audit_paths()
+    if rater not in RATERS:
+        raise ValueError(f"rater must be one of {RATERS}")
+    vfile = paths["verdicts"] if rater == "connor" else paths["verdicts_b"]
     if verdict not in VERDICTS.values():
         raise ValueError(f"verdict must be one of {sorted(VERDICTS.values())}")
     ids = pd.read_csv(paths["ids"])["blind_id"].tolist()
     if blind_id not in ids:
         raise ValueError(f"unknown audit id {blind_id}")
-    done = pd.read_csv(paths["verdicts"]) if paths["verdicts"].exists() else pd.DataFrame(columns=VERDICT_COLUMNS)
+    done = pd.read_csv(vfile) if vfile.exists() else pd.DataFrame(columns=VERDICT_COLUMNS)
     if blind_id in set(done["blind_id"]):
         raise ValueError(f"{blind_id} already judged; the first verdict stands")
     expected = next(i for i in ids if i not in set(done["blind_id"]))
@@ -183,7 +234,7 @@ def record_verdict(blind_id: str, verdict: str, note: str = "", paths: dict | No
         raise ValueError(f"judge in order: next is {expected}, not {blind_id}")
     pd.DataFrame([{"blind_id": blind_id, "verdict": verdict, "note": note,
                    "checked_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}]).to_csv(
-        paths["verdicts"], mode="a", header=not paths["verdicts"].exists(), index=False)
+        vfile, mode="a", header=not vfile.exists(), index=False)
 
 
 def _claude_verdicts() -> pd.DataFrame:
@@ -211,6 +262,64 @@ def _kappa(a: pd.Series, b: pd.Series) -> float:
     po = float((a.to_numpy() == b.to_numpy()).mean())
     pe = sum(float((a == c).mean()) * float((b == c).mean()) for c in cats)
     return float("nan") if pe >= 1 else (po - pe) / (1 - pe)
+
+
+def gwet_ac1(a: pd.Series, b: pd.Series, categories=CATEGORIES) -> float:
+    """Gwet's AC1 for two raters (Gwet 2008, Br. J. Math. Stat. Psychol. 61:29-48).
+    Unlike kappa it stays stable when one category is rare or dominant."""
+    a, b = pd.Series(a).reset_index(drop=True), pd.Series(b).reset_index(drop=True)
+    q = len(categories)
+    if len(a) == 0 or q < 2:
+        return float("nan")
+    pa = float((a == b).mean())
+    pi = [(float((a == c).mean()) + float((b == c).mean())) / 2 for c in categories]
+    pe = sum(x * (1 - x) for x in pi) / (q - 1)
+    return float("nan") if pe >= 1 else (pa - pe) / (1 - pe)
+
+
+def _agreement(x: pd.Series, y: pd.Series, names=("a", "b")) -> dict:
+    t = pd.DataFrame({names[0]: x.to_numpy(), names[1]: y.to_numpy()})
+    return {"n": len(t),
+            "table": {f"{names[0]}={i}|{names[1]}={j}": int(n) for (i, j), n in t.groupby(list(names)).size().items()},
+            "percent_agreement": float((t[names[0]] == t[names[1]]).mean()) if len(t) else float("nan"),
+            "cohen_kappa": _kappa(t[names[0]], t[names[1]]), "gwet_ac1": gwet_ac1(t[names[0]], t[names[1]])}
+
+
+def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: int = 0) -> dict:
+    """Estimated recall of the label on the development winters, with a 95%
+    interval from Jeffreys Beta draws of each kind's squall share (unsure
+    verdicts left out):
+
+        caught = N_event * share_event
+        missed = N_nonstrict * share_nonstrict + N_random_hours * share_random
+        recall = caught / (caught + missed)
+
+    N_k is the pool size times the share of that pool with radar (draws over
+    draws + radar skips): skips depend only on radar, never on the label. A
+    squall verdict on a random item means an uncatalogued squall at that
+    station-hour. Without random items the result only counts the non-strict
+    misses, so it is an UPPER bound and is labelled so."""
+    if not pool or "event" not in by_kind or "nonstrict" not in by_kind:
+        return {"available": False, "why": "needs pool sizes from the draw and both event and nonstrict items"}
+    rng = np.random.default_rng(seed)
+    terms, point = {}, {}
+    sizes = {"event": pool["event"], "nonstrict": pool["nonstrict"], "random": pool.get("random_station_hours", 0)}
+    for k in ("event", "nonstrict", "random"):
+        if k not in by_kind:
+            continue
+        d = by_kind[k]
+        decided = d["squall"] + d["not_squall"]
+        drawn, skipped = pool["drawn"].get(k, 0), pool["radar_skipped"].get(k, 0)
+        n_pool = sizes[k] * (drawn / (drawn + skipped) if drawn + skipped else 1.0)
+        terms[k] = n_pool * rng.beta(d["squall"] + 0.5, decided - d["squall"] + 0.5, n_sim)
+        point[k] = n_pool * (d["squall"] / decided if decided else np.nan)
+    missed = terms["nonstrict"] + terms.get("random", 0.0)
+    sims = terms["event"] / (terms["event"] + missed)
+    pt = point["event"] / (point["event"] + point["nonstrict"] + point.get("random", 0.0))
+    return {"available": True, "upper_bound_only": "random" not in terms, "recall": float(pt),
+            "ci95": [float(np.nanquantile(sims, 0.025)), float(np.nanquantile(sims, 0.975))],
+            "estimated_true_squalls": {k: float(v) for k, v in point.items()},
+            "method": "Jeffreys Beta draws per kind; pools scaled by radar availability; unsure excluded"}
 
 
 def results(paths: dict | None = None, claude: pd.DataFrame | None = None) -> dict:
@@ -250,6 +359,21 @@ def results(paths: dict | None = None, claude: pd.DataFrame | None = None) -> di
             "cohen_kappa": _kappa(both["verdict_connor"], both["verdict_claude"])}
     else:
         out["agreement_with_claude"] = {"n_overlap": 0}
+    # second human rater: reported only once every id has a rater-b verdict
+    if paths.get("verdicts_b") is not None and paths["verdicts_b"].exists():
+        vb = pd.read_csv(paths["verdicts_b"]).drop_duplicates("blind_id", keep="first")
+        if set(ids) - set(vb["blind_id"]):
+            out["rater_b"] = {"complete": False, "n_judged": int(len(vb)), "n_ids": int(len(ids))}
+        else:
+            ab = m[["blind_id", "kind", "verdict"]].merge(vb[["blind_id", "verdict"]], on="blind_id",
+                                                          suffixes=("_connor", "_b"))
+            out["rater_b"] = {"complete": True,
+                              "all": _agreement(ab["verdict_connor"], ab["verdict_b"], ("connor", "b")),
+                              "by_kind": {k: _agreement(g["verdict_connor"], g["verdict_b"], ("connor", "b"))
+                                          for k, g in ab.groupby("kind")}}
+    else:
+        out["rater_b"] = {"complete": False, "n_judged": 0}
+    out["recall"] = recall_estimate(out["by_kind"], rec.get("pool_sizes"))
     paths["results"].parent.mkdir(parents=True, exist_ok=True)
     paths["results"].write_text(json.dumps(out, indent=2, default=str))
     return out

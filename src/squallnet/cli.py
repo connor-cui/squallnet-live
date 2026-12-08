@@ -378,8 +378,9 @@ def cmd_label_audit_panels(a):
 
 def cmd_label_audit_verdict(a):
     from . import labelaudit as la
-    la.record_verdict(a.id, a.verdict, a.note or "")
-    print(f"{a.id}: {a.verdict} recorded")
+    rater = getattr(a, "rater", "connor") or "connor"
+    la.record_verdict(a.id, a.verdict, a.note or "", rater=rater)
+    print(f"{a.id}: {a.verdict} recorded" + ("" if rater == "connor" else f" (rater {rater})"))
 
 
 def cmd_label_audit_results(a):
@@ -1034,7 +1035,10 @@ def main(argv=None):
     p = sub.add_parser("label-audit-panels"); p.set_defaults(f=cmd_label_audit_panels)
     p = sub.add_parser("label-audit-verdict"); p.add_argument("--id", required=True)
     p.add_argument("--verdict", required=True, choices=["squall", "not_squall", "unsure"])
-    p.add_argument("--note"); p.set_defaults(f=cmd_label_audit_verdict)
+    p.add_argument("--note")
+    p.add_argument("--rater", default="connor", choices=["connor", "b"],
+                   help="b = the second human rater (same ids, own file); AI-assisted (Claude), 2026-12-07")
+    p.set_defaults(f=cmd_label_audit_verdict)
     p = sub.add_parser("label-audit-results", help="unblind (only after every id has a verdict)")
     p.set_defaults(f=cmd_label_audit_results)
     # ---- Stage 2 ----
