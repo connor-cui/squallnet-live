@@ -419,10 +419,14 @@ def test_live_winter_months_are_refreshed():
             download.download_onemin(["AAA"], [2026], C(), now=now)
         finally:
             download.raw_dir_for = orig
-    # no fetch after month end + 7 days is on record (the fake writes no log), so every started
-    # month is fetched again each time; Feb/Mar have not started yet
-    assert calls.count("2026-11-01T00:00Z") == 2
-    assert calls.count("2026-12-01T00:00Z") == 2 and calls.count("2027-01-01T00:00Z") == 2
+    # Corrected 2026-12-08 (AI-assisted (Claude), see ai_log.md): the fetch log is stamped with the
+    # same injected clock. The old expectation (every month fetched twice) only held while the real
+    # date was before Nov's "complete after" date (Dec 8), so the test began failing on 2026-12-08.
+    # First call: no log, so Nov, Dec and Jan are fetched. That fetch, logged on Jan 10, is at least
+    # 7 days after Nov and Dec ended, so they are complete; only Jan (complete after Feb 8) is
+    # fetched again. Feb/Mar have not started yet.
+    assert calls.count("2026-11-01T00:00Z") == 1 and calls.count("2026-12-01T00:00Z") == 1
+    assert calls.count("2027-01-01T00:00Z") == 2
     assert not any(c.startswith("2027-02") or c.startswith("2027-03") for c in calls)
 
 
@@ -482,3 +486,33 @@ def test_scorer_provenance_and_row_sets():
     df = pd.DataFrame({"a": [0.1, None, 0.3], "b": [0.2, 0.2, None]})
     r = season.row_sets(df, {"A": "a", "B": "b"})
     assert r == {"all": 3, "complete_case": 1, "per_method_present": {"A": 2, "B": 2}}
+
+
+def test_warning_comparison_optional_eligibility_rules():
+    # AI-assisted (Claude), 2026-12-07, see ai_log.md
+    from squallnet import sqw
+    st = pd.DataFrame({"station": ["AAA", "BBB"], "lat": [42.0, 44.0], "lon": [-80.0, -75.0]})
+    cat = pd.DataFrame({"station": ["AAA", "BBB"], "onset": [T("2026-12-20 14:50"), T("2026-12-21 03:10")],
+                        "strict": True, "warning_eligible": True, "min_vis_mi": [0.25, 0.5]})
+    w1 = {"begin": T("2026-12-20 14:30"), "end": T("2026-12-20 15:10"), "rings": [_square(-80, 42)],
+          "wfo": "CLE", "year": 2026, "eventid": 7}
+    frame = pd.DataFrame({"station": ["AAA", "BBB"],
+                          "issue": pd.to_datetime(["2026-12-20 14:20", "2026-12-21 02:20"], utc=True),
+                          "y_60": [1, 1], "p_60": [0.7, 0.6], "weight": 1.0})
+    base = season.warning_comparison(frame, cat, [w1], st)
+    assert base["eligible_events"] == 2 and base["eligibility"]["exclude_intervals"] is False
+    # BBB's onset falls under a Winter Storm Warning for its zone: dropped from both sides
+    zw = pd.DataFrame({"ugc": ["NYZ001", "NYZ001", "OHZ001"], "phenomena": ["WS", "WW", "BZ"],
+                       "significance": ["W", "Y", "W"],
+                       "begin": ["2026-12-21 00:00Z", "2026-12-20 00:00Z", "2026-12-25 00:00Z"],
+                       "end": ["2026-12-21 06:00Z", "2026-12-22 00:00Z", "2026-12-25 06:00Z"]})
+    iv = sqw.station_exclusion_intervals(zw, pd.DataFrame({"station": ["BBB", "AAA"], "ugc": ["NYZ001", "OHZ001"]}))
+    assert set(iv["phenomena"]) == {"WS", "BZ"} and len(iv) == 2          # the advisory (WW.Y) is not used
+    r = season.warning_comparison(frame, cat, [w1], st, exclude_intervals=iv)
+    assert r["eligible_events"] == 1 and r["eligibility"]["n_events_excluded_ws_bz"] == 1
+    assert r["eligibility"]["n_rows_excluded_ws_bz"] == 1
+    # quarter-mile sub-label keeps only AAA
+    r2 = season.warning_comparison(frame, cat, [w1], st, max_vis_mi=0.25)
+    assert r2["eligible_events"] == 1 and r2["eligibility"]["n_events_above_max_vis"] == 1
+    assert r2["nws"]["pod"] == 1.0
+    assert sqw.in_intervals(["AAA"], [T("2026-12-25 06:00")], iv).tolist() == [True]   # end inclusive

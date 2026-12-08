@@ -138,7 +138,7 @@ def test_live_month_refreshed_until_fetched_after_month_end(tmp_path, monkeypatc
     calls = []
     monkeypatch.setattr(download, "raw_dir_for", lambda w: tmp_path)
 
-    def fake(client, s, ms, d, refresh=False):
+    def fake(client, s, ms, d, refresh=False, **kw):   # **kw: now= (2026-12-08)
         calls.append((f"{ms:%Y-%m}", refresh))
         return None
     monkeypatch.setattr(download, "download_station_month", fake)

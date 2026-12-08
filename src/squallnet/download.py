@@ -58,9 +58,11 @@ def _log_fetch(log_path: Path, **row) -> None:
 
 
 def download_station_month(client: PoliteClient, station: str, month_start: datetime,
-                           raw_dir: Path, refresh: bool = False) -> Path | None:
+                           raw_dir: Path, refresh: bool = False, now: datetime | None = None) -> Path | None:
     """Fetch one station-month unless cached (refresh=True fetches again, for
-    months still filling up). Returns path, or None if skipped."""
+    months still filling up). Returns path, or None if skipped. `now` stamps
+    the fetch log (default: the real clock), so a caller's injected clock and
+    the log agree (AI-assisted (Claude), 2026-12-08, see ai_log.md)."""
     out = cache_path(raw_dir, station, month_start)
     if out.exists() and out.stat().st_size > 0 and not refresh:
         return None
@@ -74,7 +76,7 @@ def download_station_month(client: PoliteClient, station: str, month_start: date
         f.write(text)
     tmp.replace(out)
     nrows = max(text.count("\n") - 1, 0)
-    _log_fetch(raw_dir / "fetch_log.csv", fetched_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    _log_fetch(raw_dir / "fetch_log.csv", fetched_utc=(now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
                station=station, month=f"{month_start:%Y-%m}", bytes=len(text), rows=nrows, url=r.url)
     return out
 
@@ -113,7 +115,7 @@ def download_onemin(stations: list[str], winters: list[int], client: PoliteClien
                 complete_after = _next_month(ms) + timedelta(days=REFRESH_LAG_DAYS)
                 refresh = live and not (last.get((s, f"{ms:%Y-%m}")) and last[(s, f"{ms:%Y-%m}")] >= complete_after)
                 try:
-                    if download_station_month(client, s, ms, d, refresh=refresh) is not None:
+                    if download_station_month(client, s, ms, d, refresh=refresh, now=now) is not None:
                         n += 1
                 except Exception as e:  # noqa: BLE001  one bad month must not stop an 8-hour run
                     log.error("FAILED %s %s: %s", s, f"{ms:%Y-%m}", repr(e)[:200])
