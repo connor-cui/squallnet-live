@@ -35,7 +35,10 @@ def test_cache_folder_can_be_overridden(tmp_path):
     import os
     import subprocess
     import sys
-    env = dict(os.environ, SQUALLNET_CACHE=str(tmp_path / "c"))
+    from pathlib import Path
+    src = str(Path(__file__).resolve().parents[1] / "src")      # the child has no conftest path (fix 2026-12-08)
+    env = dict(os.environ, SQUALLNET_CACHE=str(tmp_path / "c"),
+               PYTHONPATH=os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p))
     out = subprocess.run([sys.executable, "-c", "from squallnet import challenger; print(challenger.CACHE)"],
                          env=env, capture_output=True, text=True, check=True).stdout.strip()
     assert out == str(tmp_path / "c")                    # separate process: no module reload in this one
