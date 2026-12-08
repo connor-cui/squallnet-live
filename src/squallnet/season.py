@@ -290,7 +290,8 @@ def row_sets(df: pd.DataFrame, meths: dict) -> dict:
 
 
 def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | None = None,
-                  warnings: list | None = None, n_boot: int = 1000, rehearse_winter: int | None = None) -> dict:
+                  warnings: list | None = None, n_boot: int = 1000, rehearse_winter: int | None = None,
+                  nws_options: dict | None = None) -> dict:
     """Score the held-out 2025-26 winter exactly once: frozen model (every
     frozen file checked), G2 thresholds, every baseline, lead time, the DM test
     and the NWS comparison, all in this one run.
@@ -390,7 +391,7 @@ def holdout_score(model_dir: Path, g2_report_path: Path, stations_csv: Path | No
     st = pd.read_csv(stations_csv)
     res["nws_comparison"] = warning_comparison(
         common.rename(columns={"model_p60": "p_60"}), hcat, warnings, st[st["covers_study"]],
-        coverage=pd.read_parquet(cov_p) if cov_p.exists() else None)
+        coverage=pd.read_parquet(cov_p) if cov_p.exists() else None, **(nws_options or {}))
     # everything computed: move the staged tables into place, then write the result last
     fig_dir = out_dir if rehearsal else config.RESULTS / "figures"
     moved = {"tables": [], "figures": []}
@@ -528,7 +529,9 @@ def dedupe_warnings(warnings: list[dict]) -> list[dict]:
 
 def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: list[dict],
                        stations: pd.DataFrame, score_col: str = "p_60",
-                       coverage: pd.DataFrame | None = None) -> dict:
+                       coverage: pd.DataFrame | None = None, *,
+                       exclude_intervals: pd.DataFrame | None = None,
+                       max_vis_mi: float | None = None) -> dict:
     """Warning-eligible strict events only (plan section 7). Use the IEM SBW
     archive after the season (sqw.parse_sbw_geojson), not hourly snapshots.
     NWS: POD = eligible events inside a warning at onset; FAR = warnings (over
@@ -537,12 +540,35 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
     NWS FAR on the scored rows (that matching is the comparison's definition,
     not tuning); POD = eligible onsets with score >= threshold at an issue in
     the 60 min before onset. Caveat for the write-up: NWS FAR is per warning
-    polygon, the model's per station-hour; the match is approximate."""
-    from .sqw import station_in, tag_events
+    polygon, the model's per station-hour; the match is approximate.
+
+    Optional eligibility rules (AI-assisted (Claude), 2026-12-07, see
+    ai_log.md; defaults keep the earlier behaviour; using them is Connor's
+    registration decision):
+    - exclude_intervals (station, begin, end; see sqw.station_exclusion_intervals):
+      hours under a Winter Storm or Blizzard Warning, when NWS does not issue
+      Snow Squall Warnings. Eligible onsets and model rows inside them are
+      dropped from both sides.
+    - max_vis_mi: keep only eligible onsets whose minimum visibility is at or
+      below this (0.25 = the warning criterion of 1/4 mile).
+    Warning polygons that contain no study station with label data are left
+    out of the NWS FAR and counted (warnings_skipped_no_station_or_data)."""
+    from .sqw import in_intervals, station_in, tag_events
     warnings = dedupe_warnings([w for w in warnings if pd.notna(w["begin"]) and pd.notna(w["end"])])
     cat = catalog[catalog["strict"].astype(bool) & catalog["warning_eligible"].astype(bool)].copy()
+    elig = {"exclude_intervals": exclude_intervals is not None, "max_vis_mi": max_vis_mi,
+            "polygon_rule": "polygons with no study station with label data are left out of NWS FAR and counted"}
+    if exclude_intervals is not None:
+        drop = in_intervals(cat["station"], cat["onset"], exclude_intervals)
+        rdrop = in_intervals(frame["station"], frame["issue"], exclude_intervals)
+        elig.update(n_events_excluded_ws_bz=int(drop.sum()), n_rows_excluded_ws_bz=int(rdrop.sum()))
+        cat, frame = cat[~drop].copy(), frame[~rdrop].copy()
+    if max_vis_mi is not None:
+        keep = cat["min_vis_mi"].astype(float) <= max_vis_mi
+        elig["n_events_above_max_vis"] = int((~keep).sum())
+        cat = cat[keep].copy()
     if cat.empty:
-        return {"eligible_events": 0}
+        return {"eligible_events": 0, "eligibility": elig}
     cat = tag_events(cat, stations, warnings)
     allstrict = catalog[catalog["strict"].astype(bool)]
     on_all = pd.to_datetime(allstrict["onset"], utc=True)
@@ -580,7 +606,7 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
         win.append(max(vals) if vals else np.nan)
     cat["model_best_60"] = win
     sc_cat = cat[cat["model_best_60"].notna()]
-    res = {"eligible_events": int(len(cat)), "eligible_events_scoreable": int(len(sc_cat)),
+    res = {"eligible_events": int(len(cat)), "eligible_events_scoreable": int(len(sc_cat)), "eligibility": elig,
            "nws": {"pod": float(sc_cat["warned"].mean()) if len(sc_cat) else float("nan"),
                    "pod_all_eligible": float(cat["warned"].mean()), "far": nws_far,
                    "warnings_with_station": n_w, "warnings_skipped_no_station_or_data": n_skipped}}

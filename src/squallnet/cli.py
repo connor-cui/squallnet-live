@@ -701,7 +701,8 @@ def cmd_holdout_score(a):
     from .season import holdout_score
     from .sqw import parse_sbw_geojson
     w = parse_sbw_geojson(json.loads(Path(a.warnings).read_text()))
-    r = holdout_score(Path(a.model_dir), Path(a.g2_report), warnings=w, rehearse_winter=a.rehearse_winter)
+    r = holdout_score(Path(a.model_dir), Path(a.g2_report), warnings=w, rehearse_winter=a.rehearse_winter,
+                      nws_options=_nws_options(a))
     # .get: not every key is in every result (KeyError on brier_60 fixed 2026-12-06, AI-assisted (Claude))
     print(json.dumps({k: r.get(k) for k in ("rows_used", "methods", "brier_60")}, indent=2, default=str))
     if a.rehearse_winter is None:
@@ -715,6 +716,16 @@ def cmd_ablations(a):
     print(json.dumps(ablations(seeds=tuple(a.seeds), model_dir=Path(a.model_dir)), indent=2, default=str))
 
 
+def _nws_options(a) -> dict:
+    """Optional Snow Squall Warning eligibility rules (AI-assisted (Claude), 2026-12-07, see ai_log.md)."""
+    opts = {}
+    if getattr(a, "exclude_intervals", None):
+        opts["exclude_intervals"] = pd.read_csv(a.exclude_intervals)
+    if getattr(a, "max_vis_mi", None) is not None:
+        opts["max_vis_mi"] = a.max_vis_mi
+    return opts
+
+
 def cmd_warnings_compare(a):
     from .season import live_frame, warning_comparison
     from .sqw import parse_sbw_geojson
@@ -725,7 +736,7 @@ def cmd_warnings_compare(a):
                     pd.Timestamp(a.start, tz="UTC"), pd.Timestamp(a.end, tz="UTC"), freeze["created_utc"])
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
     r = warning_comparison(df, cat, parse_sbw_geojson(json.loads(Path(a.warnings).read_text())),
-                           st[st["covers_study"]], coverage=cov)
+                           st[st["covers_study"]], coverage=cov, **_nws_options(a))
     print(json.dumps(r, indent=2, default=str))
 
 
@@ -1019,6 +1030,14 @@ def cmd_verify_extras(a):
     print(f"-> {out}")
 
 
+def _nws_args(p):
+    p.add_argument("--exclude-intervals", help="CSV station,begin,end: hours under Winter Storm/Blizzard Warnings "
+                   "(sqw.station_exclusion_intervals); only if registered")
+    p.add_argument("--max-vis-mi", type=float, default=None,
+                   help="keep eligible onsets with minimum visibility at or below this (0.25 = SQW criterion); "
+                        "only if registered")
+
+
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser(prog="squallnet")
@@ -1147,13 +1166,14 @@ def main(argv=None):
                    help="IEM sbw_interval GeoJSON for the winter scored (NWS comparison in the same run; required)")
     p.add_argument("--rehearse-winter", type=int, default=None,
                    help="rehearse the exact code path on a development winter (e.g. 2024); never the holdout")
+    _nws_args(p)
     p.set_defaults(f=cmd_holdout_score)
     p = sub.add_parser("ablations"); p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_ablations)
     p = sub.add_parser("warnings-compare"); p.add_argument("--start", required=True); p.add_argument("--end", required=True)
     p.add_argument("--log-dir", nargs="+", required=True); p.add_argument("--catalog", required=True)
     p.add_argument("--coverage", required=True); p.add_argument("--warnings", required=True, help="IEM sbw_interval GeoJSON")
-    p.add_argument("--model-dir", default=str(config.FROZEN)); p.set_defaults(f=cmd_warnings_compare)
+    p.add_argument("--model-dir", default=str(config.FROZEN)); _nws_args(p); p.set_defaults(f=cmd_warnings_compare)
     p = sub.add_parser("curves"); p.add_argument("--model-dir", required=True)
     p.add_argument("--made-by", required=True, help="who is running this (named in the figure caption)")
     p.set_defaults(f=cmd_curves)

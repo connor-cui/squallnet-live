@@ -57,6 +57,48 @@ def station_in(warning: dict, lat: float, lon: float) -> bool:
     return any(bool(_in_ring(x, y, r)[0]) for r in warning["rings"])
 
 
+# ---------- eligibility helpers (AI-assisted (Claude), 2026-12-07, see ai_log.md) ----------
+# NWSI 10-513 (6 Nov 2024 version, per the round-3 research notes): Snow Squall
+# Warnings are not issued while a Winter Storm or Blizzard Warning is in
+# effect, so those hours are not "warning-eligible" for either side.
+def station_exclusion_intervals(zone_warnings: pd.DataFrame, station_zones: pd.DataFrame,
+                                phenomena=("WS", "BZ"), significance: str = "W") -> pd.DataFrame:
+    """Per-station UTC intervals under the given zone-based warnings.
+
+    zone_warnings: one row per warning and zone, columns ugc, phenomena,
+      significance, begin, end (UTC). Build it from the IEM VTEC archive after
+      the season; the archive's column names are UNVERIFIED here (no fetch
+      before G0), so rename them to these first.
+    station_zones: columns station, ugc (each station's forecast zone, and
+      county too if wanted).
+    Returns columns station, begin, end, phenomena."""
+    zw = zone_warnings[zone_warnings["phenomena"].isin(phenomena)
+                       & (zone_warnings["significance"] == significance)].copy()
+    for c in ("begin", "end"):
+        zw[c] = pd.to_datetime(zw[c], utc=True)
+    out = station_zones[["station", "ugc"]].merge(zw[["ugc", "phenomena", "begin", "end"]], on="ugc")
+    return out[["station", "begin", "end", "phenomena"]].drop_duplicates().reset_index(drop=True)
+
+
+def in_intervals(stations, times, intervals: pd.DataFrame | None) -> np.ndarray:
+    """True where (station, time) falls inside one of that station's intervals (ends inclusive)."""
+    st = np.asarray(stations)
+    t = pd.to_datetime(pd.Series(times), utc=True).to_numpy()
+    out = np.zeros(len(st), bool)
+    if intervals is None or not len(intervals):
+        return out
+    iv = intervals.assign(begin=pd.to_datetime(intervals["begin"], utc=True),
+                          end=pd.to_datetime(intervals["end"], utc=True))
+    for s, g in iv.groupby("station"):
+        sel = np.flatnonzero(st == s)
+        if not len(sel):
+            continue
+        b, e = g["begin"].to_numpy(), g["end"].to_numpy()
+        ts = t[sel][:, None]
+        out[sel] = ((ts >= b[None, :]) & (ts <= e[None, :])).any(axis=1)
+    return out
+
+
 def tag_events(catalog: pd.DataFrame, stations: pd.DataFrame, warnings: list[dict]) -> pd.DataFrame:
     """Adds warned (bool) and warning_lead_min to each catalog row."""
     loc = stations.set_index("station")[["lat", "lon"]]

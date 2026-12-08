@@ -67,3 +67,14 @@ The laptop's CPU makes the neural-model steps slow. `notebooks/experiments_colab
 3. Afterwards, copy `My Drive/squallnet_exp_out/results/` into `results/challengers/` and `cache/` into `D:\claude\scratch\challenger_cache\`. Copy the commands from `log/` into `notebook.md`.
 
 The bundle contains only development-winter files: `colab.experiment_files` refuses anything from the holdout, and a catalog holding a sealed winter.
+
+## Phase 1 code added 2026-12-07 (round-3 research report)
+
+AI-assisted (Claude), 2026-12-07, see ai_log.md. This is code only. You decide which of these outputs become registered endpoints, and you run every command yourself. None of them reads the holdout or the live logs.
+
+| What | Command | Notes |
+|---|---|---|
+| Second human rater for the blind audit | `& $py -m squallnet.cli label-audit-verdict --id C001 --verdict squall --rater b` | Rater b judges the same ids, in order, into `verdicts_rater_b.csv`. `label-audit-results` then reports Connor-vs-b agreement (Cohen's kappa and Gwet's AC1, overall and by kind) once b has judged every id. An AI can't be rater b. |
+| Recall of the label | (in `label-audit-results`) | The draw now records how big each pool was. Recall needs strict, non-strict **and** random items. Without random items it's reported as an upper bound only. |
+| Climatology reference, calibrated SSP, BSS intervals, consistency bars | `& $py -m squallnet.cli verify-extras --eval-winter 2024` | Development winters only. `--scores file.parquet --prob-col v1=p_60` adds a model's probabilities (columns station, issue, ...). Writes `results/tables/verify_extras_2024_y60.json`. BSS intervals come in two kinds: blocks of whole days, and blocks of storm episodes. |
+| Snow Squall Warning eligibility options | `holdout-score ... --exclude-intervals ws_bz.csv --max-vis-mi 0.25` (also `warnings-compare`) | Use them only if your registration names them. `ws_bz.csv` has columns station, begin, end. Build it with `sqw.station_exclusion_intervals` from the IEM zone-warning archive after the season. Rename that archive's columns first: their names are UNVERIFIED. Rehearse on 2024 first (`--rehearse-winter 2024`). |
