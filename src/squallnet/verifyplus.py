@@ -73,6 +73,9 @@ def blocks(df: pd.DataFrame, kind: str = "day") -> tuple[np.ndarray, pd.Series]:
     block, so a multi-day storm is resampled as a whole; other days stay single."""
     if kind not in ("day", "episode"):
         raise ValueError("kind must be 'day' or 'episode'")
+    if kind == "episode" and ("event_day" not in df or df["event_day"].astype(bool).all()):
+        # review fix 2026-12-08: without real event-day flags every day merges into one block
+        raise ValueError("episode blocks need a real event_day column (not all True); use day blocks")
     day = pd.to_datetime(df["issue"], utc=True).dt.normalize()
     ev = df["event_day"].astype(bool) if "event_day" in df else pd.Series(True, index=df.index)
     flag = ev.groupby(day.to_numpy()).max()                      # per day
@@ -121,7 +124,8 @@ def bss_interval(df: pd.DataFrame, pcol: str, refcol: str, ycol: str = "y_60", k
     block, bflag = blocks(d, kind)
     return {"bss": f(d), "ci95": [float(np.nanquantile(dist, 0.025)), float(np.nanquantile(dist, 0.975))],
             "block": kind, "n_blocks": int(len(bflag)), "n_event_blocks": int(bflag.sum()),
-            "n_boot": n_boot, "seed": seed, "n_finite_replicates": int(np.isfinite(dist).sum())}
+            "n_boot": n_boot, "seed": seed, "n_finite_replicates": int(np.isfinite(dist).sum()),
+            "few_event_blocks": bool(bflag.sum() < 20)}      # interval unreliable with under ~20 event blocks
 
 
 # ---------- reliability consistency bars --------------------------------------
@@ -178,8 +182,7 @@ class CalibratedSSP:
 
     def fit(self, train: pd.DataFrame):
         from .hybrid import _wlogistic
-        if "winter" in train and set(pd.unique(train["winter"])) & set(config.SPLITS["holdout"]):
-            raise ValueError("the SSP calibration is fitted on training winters only, never the holdout")
+        _check_dev(train, "the SSP calibration's training")
         self.coef = _wlogistic(self._design(train[self.col]), train[self.ycol].to_numpy(float),
                                train["weight"].to_numpy(float), nonneg=(0, 1))
         self.train_winters = sorted(int(x) for x in pd.unique(train["winter"])) if "winter" in train else None
@@ -191,20 +194,36 @@ class CalibratedSSP:
 
 
 # ---------- one call for a development winter ---------------------------------
+def _check_dev(d: pd.DataFrame, name: str) -> set:
+    """Development winters only: needs a winter column; refuses holdout and live winters."""
+    if "winter" not in d:
+        raise ValueError(f"{name} frame needs a winter column")
+    ws = set(int(x) for x in pd.unique(d["winter"]))
+    bad = ws & set(config.SPLITS["holdout"] + config.SPLITS["live"])
+    if bad:
+        raise ValueError(f"{name} frame contains a sealed holdout or live winter: {sorted(bad)}")
+    return ws
+
+
 def dev_extras(train: pd.DataFrame, evalw: pd.DataFrame, prob_cols: dict | None = None, ycol: str = "y_60",
                n_boot: int = 1000, seed: int = 0) -> dict:
     """Climatology, calibrated SSP and any given probability columns on one
     evaluation frame: Brier, BSS over climatology with day and episode
-    intervals, and consistency bars. Refuses holdout winters on either side."""
-    for d, name in ((train, "train"), (evalw, "eval")):
-        if "winter" in d and set(pd.unique(d["winter"])) & set(config.SPLITS["holdout"]):
-            raise ValueError(f"{name} frame contains a sealed holdout winter")
+    intervals, and consistency bars. Development winters only, training and
+    evaluation winters disjoint. Every method is scored on the same rows: those
+    with a finite value for the outcome and every compared column (review fix
+    2026-12-08: pandas sums skip NaN, which had lowered the Brier score)."""
+    if _check_dev(train, "train") & _check_dev(evalw, "eval"):
+        raise ValueError("training and evaluation winters overlap")
     clim = station_climatology(train, ycol)
     hz = ycol.split("_")[1]
     ssp = CalibratedSSP(col="ssp_max_1h" if int(hz) <= 60 else "ssp_max_3h", ycol=ycol).fit(train)
     ev = evalw.assign(clim_p=apply_climatology(evalw, clim), ssp_cal_p=ssp.predict(evalw))
     cols = {"climatology": "clim_p", "ssp_calibrated": "ssp_cal_p", **(prob_cols or {})}
-    out = {"ycol": ycol, "train_winters": clim["train_winters"],
+    n_all = len(ev)
+    ev = ev.dropna(subset=[ycol, *cols.values()]).reset_index(drop=True)
+    out = {"n_rows_scored": int(len(ev)), "n_rows_dropped_missing": int(n_all - len(ev)),
+           "ycol": ycol, "train_winters": clim["train_winters"],
            "eval_winters": sorted(int(x) for x in pd.unique(ev["winter"])) if "winter" in ev else None,
            "climatology": {k: clim[k] for k in ("pooled", "prior_weight")},
            "ssp_calibration_coef": [float(c) for c in ssp.coef], "methods": {}}

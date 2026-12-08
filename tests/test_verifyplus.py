@@ -114,3 +114,47 @@ def test_cli_refuses_holdout_and_train_overlap():
     from squallnet import cli
     with pytest.raises(SystemExit, match="holdout or live"):
         cli.main(["verify-extras", "--eval-winter", "2025"])
+
+
+# ---- review fixes, 2026-12-08 (AI-assisted (Claude), see ai_log.md) ----
+def test_missing_probabilities_put_every_method_on_the_same_rows():
+    tr = pd.concat([_frame(2020, seed=1), _frame(2021, seed=2)], ignore_index=True)
+    ev = _frame(2022, seed=3)
+    ev.loc[ev.index[:500], "true_p"] = np.nan
+    r = vp.dev_extras(tr, ev, {"truth": "true_p"}, n_boot=20)
+    assert r["n_rows_dropped_missing"] == 500 and r["n_rows_scored"] == len(ev) - 500
+    full = ev.dropna(subset=["true_p"])
+    expect = float(np.average((full["true_p"] - full["y_60"]) ** 2, weights=full["weight"]))
+    assert r["methods"]["truth"]["brier"] == pytest.approx(expect)
+
+
+def test_episode_blocks_need_real_event_day_flags():
+    ev = _frame(seed=3)
+    with pytest.raises(ValueError, match="event_day"):
+        vp.blocks(ev.drop(columns="event_day"), "episode")
+    with pytest.raises(ValueError, match="event_day"):
+        vp.blocks(ev.assign(event_day=True), "episode")
+    assert len(vp.blocks(ev.drop(columns="event_day"), "day")[1]) == 80     # day blocks still fine
+    clim = vp.station_climatology(_frame(seed=1))
+    r = vp.bss_interval(ev.assign(clim_p=vp.apply_climatology(ev, clim)), "true_p", "clim_p", n_boot=20)
+    assert r["few_event_blocks"] == (r["n_event_blocks"] < 20)
+
+
+def test_library_guards_refuse_live_missing_winter_and_overlap():
+    from squallnet import config
+    tr = _frame(2020, seed=1)
+    live = config.SPLITS["live"][0]
+    with pytest.raises(ValueError, match="sealed"):
+        vp.dev_extras(tr, _frame(live, seed=3), n_boot=5)
+    with pytest.raises(ValueError, match="winter column"):
+        vp.dev_extras(tr, _frame(2022, seed=3).drop(columns="winter"), n_boot=5)
+    with pytest.raises(ValueError, match="overlap"):
+        vp.dev_extras(tr, _frame(2020, seed=3), n_boot=5)
+    with pytest.raises(ValueError, match="sealed"):
+        vp.CalibratedSSP().fit(tr.assign(winter=live))
+
+
+def test_cli_refuses_train_eval_overlap():
+    from squallnet import cli
+    with pytest.raises(SystemExit, match="must not be a training winter"):
+        cli.main(["verify-extras", "--eval-winter", "2021", "--train-winters", "2020", "2021"])

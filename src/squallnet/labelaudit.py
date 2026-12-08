@@ -166,6 +166,7 @@ def draw(catalog: pd.DataFrame, coverage: pd.DataFrame | None, stations: list, s
                              "event_class": "none", "strict": False})
         pool["random_station_hours"] = int(_far_mask(cand["station"], cand["onset"], by_station,
                                                      clear_hours).sum())
+        pool["random_hours_before_clear_rule"] = int(len(cand))   # the gap: hours near a catalogued drop
         got = take("random", cand, n_random, rng,
                    accept=lambda r: _far_from(r["station"], r["onset"].tz_convert(None), by_station, clear_hours))
         if got < n_random:
@@ -285,7 +286,8 @@ def _agreement(x: pd.Series, y: pd.Series, names=("a", "b")) -> dict:
             "cohen_kappa": _kappa(t[names[0]], t[names[1]]), "gwet_ac1": gwet_ac1(t[names[0]], t[names[1]])}
 
 
-def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: int = 0) -> dict:
+def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: int = 0,
+                    random_window_min: float = 60.0) -> dict:
     """Estimated recall of the label on the development winters, with a 95%
     interval from Jeffreys Beta draws of each kind's squall share (unsure
     verdicts left out):
@@ -298,9 +300,23 @@ def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: 
     draws + radar skips): skips depend only on radar, never on the label. A
     squall verdict on a random item means an uncatalogued squall at that
     station-hour. Without random items the result only counts the non-strict
-    misses, so it is an UPPER bound and is labelled so."""
+    misses, so it is an UPPER bound and is labelled so.
+
+    Units (review fix 2026-12-08): catches are counted per event, so a random
+    item must be judged as "a squall ONSET inside the window shown", not "a
+    squall in progress". With a window of W minutes around a random time, each
+    missed onset is counted W/60 times on average per station-hour, so the
+    random term is divided by W/60 (W = random_window_min; the audit panels
+    span -30 to +30 min, so 60). Known gap, not corrected: the random pool
+    leaves out hours within the draw's clear-hours of any catalogued drop
+    (pool random_hours_before_clear_rule vs random_station_hours), so missed
+    squalls right next to catalogued drops are never sampled; that biases
+    recall upward."""
     if not pool or "event" not in by_kind or "nonstrict" not in by_kind:
         return {"available": False, "why": "needs pool sizes from the draw and both event and nonstrict items"}
+    for k, d in by_kind.items():
+        if d["squall"] + d["not_squall"] == 0:
+            return {"available": False, "why": f"no decided (squall / not squall) verdicts for kind {k}"}
     rng = np.random.default_rng(seed)
     terms, point = {}, {}
     sizes = {"event": pool["event"], "nonstrict": pool["nonstrict"], "random": pool.get("random_station_hours", 0)}
@@ -311,6 +327,8 @@ def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: 
         decided = d["squall"] + d["not_squall"]
         drawn, skipped = pool["drawn"].get(k, 0), pool["radar_skipped"].get(k, 0)
         n_pool = sizes[k] * (drawn / (drawn + skipped) if drawn + skipped else 1.0)
+        if k == "random":
+            n_pool /= random_window_min / 60.0
         terms[k] = n_pool * rng.beta(d["squall"] + 0.5, decided - d["squall"] + 0.5, n_sim)
         point[k] = n_pool * (d["squall"] / decided if decided else np.nan)
     missed = terms["nonstrict"] + terms.get("random", 0.0)
@@ -319,7 +337,12 @@ def recall_estimate(by_kind: dict, pool: dict | None, n_sim: int = 20000, seed: 
     return {"available": True, "upper_bound_only": "random" not in terms, "recall": float(pt),
             "ci95": [float(np.nanquantile(sims, 0.025)), float(np.nanquantile(sims, 0.975))],
             "estimated_true_squalls": {k: float(v) for k, v in point.items()},
-            "method": "Jeffreys Beta draws per kind; pools scaled by radar availability; unsure excluded"}
+            "random_window_min": random_window_min,
+            "random_hours_excluded_near_drops": (pool.get("random_hours_before_clear_rule", 0)
+                                                 - pool.get("random_station_hours", 0)) if "random" in terms else None,
+            "method": "Jeffreys Beta draws per kind; pools scaled by radar availability; unsure excluded; "
+                      "random items judged as an onset inside the window; near-drop hours not sampled "
+                      "(upward bias)"}
 
 
 def results(paths: dict | None = None, claude: pd.DataFrame | None = None) -> dict:

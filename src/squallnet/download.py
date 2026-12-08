@@ -102,6 +102,7 @@ def download_onemin(stations: list[str], winters: list[int], client: PoliteClien
     month fetched mid-month incomplete forever). Months not started yet are
     skipped. Past winters are fetched once."""
     client = client or PoliteClient()
+    stamp = now                     # log the injected clock only if given; else real time per fetch (review fix)
     now = now or datetime.now(timezone.utc)
     n = 0
     for w in winters:
@@ -115,7 +116,7 @@ def download_onemin(stations: list[str], winters: list[int], client: PoliteClien
                 complete_after = _next_month(ms) + timedelta(days=REFRESH_LAG_DAYS)
                 refresh = live and not (last.get((s, f"{ms:%Y-%m}")) and last[(s, f"{ms:%Y-%m}")] >= complete_after)
                 try:
-                    if download_station_month(client, s, ms, d, refresh=refresh, now=now) is not None:
+                    if download_station_month(client, s, ms, d, refresh=refresh, now=stamp) is not None:
                         n += 1
                 except Exception as e:  # noqa: BLE001  one bad month must not stop an 8-hour run
                     log.error("FAILED %s %s: %s", s, f"{ms:%Y-%m}", repr(e)[:200])

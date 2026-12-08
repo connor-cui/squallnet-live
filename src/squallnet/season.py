@@ -547,8 +547,11 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
     registration decision):
     - exclude_intervals (station, begin, end; see sqw.station_exclusion_intervals):
       hours under a Winter Storm or Blizzard Warning, when NWS does not issue
-      Snow Squall Warnings. Eligible onsets and model rows inside them are
-      dropped from both sides.
+      Snow Squall Warnings. Eligible onsets inside them are dropped from both
+      sides, and model alert objects are built only from rows outside them
+      (no NWS warning could exist there). Rows inside them still count in the
+      60-min look-back before an eligible onset just after an interval
+      (review fix 2026-12-08).
     - max_vis_mi: keep only eligible onsets whose minimum visibility is at or
       below this (0.25 = the warning criterion of 1/4 mile).
     Warning polygons that contain no study station with label data are left
@@ -562,7 +565,9 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
         drop = in_intervals(cat["station"], cat["onset"], exclude_intervals)
         rdrop = in_intervals(frame["station"], frame["issue"], exclude_intervals)
         elig.update(n_events_excluded_ws_bz=int(drop.sum()), n_rows_excluded_ws_bz=int(rdrop.sum()))
-        cat, frame = cat[~drop].copy(), frame[~rdrop].copy()
+        cat, frame_far = cat[~drop].copy(), frame[~rdrop].copy()
+    else:
+        frame_far = frame
     if max_vis_mi is not None:
         keep = cat["min_vis_mi"].astype(float) <= max_vis_mi
         elig["n_events_above_max_vis"] = int((~keep).sum())
@@ -613,7 +618,7 @@ def warning_comparison(frame: pd.DataFrame, catalog: pd.DataFrame, warnings: lis
     if not np.isnan(nws_far) and len(sc_cat):
         chosen = None
         for thr in sorted(sc_cat["model_best_60"].unique()):       # low threshold = high POD
-            far, n_obj = alert_object_far(frame, score_col, thr, allstrict)
+            far, n_obj = alert_object_far(frame_far, score_col, thr, allstrict)
             if n_obj and far <= nws_far:
                 chosen = (thr, far, n_obj)
                 break

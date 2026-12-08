@@ -95,3 +95,19 @@ def test_cli_rater_flag(audit_dirs, capsys):  # noqa: F811
     cli.main(["label-audit-verdict", "--id", "C001", "--verdict", "squall", "--rater", "b"])
     assert "rater b" in capsys.readouterr().out
     assert la.audit_paths()["verdicts_b"].exists() and not la.audit_paths()["verdicts"].exists()
+
+
+def test_recall_window_scaling_and_no_decided_verdicts():
+    # review fixes 2026-12-08 (AI-assisted (Claude), see ai_log.md)
+    pool = {"event": 100, "nonstrict": 300, "random_station_hours": 100000, "random_hours_before_clear_rule": 130000,
+            "drawn": {"event": 50, "nonstrict": 50, "random": 50},
+            "radar_skipped": {"event": 0, "nonstrict": 0, "random": 0}}
+    bk = {"event": {"squall": 40, "not_squall": 10}, "nonstrict": {"squall": 5, "not_squall": 45},
+          "random": {"squall": 1, "not_squall": 49}}
+    r60 = la.recall_estimate(bk, pool)
+    r120 = la.recall_estimate(bk, pool, random_window_min=120)
+    # a 120-min window counts each missed onset twice as often, so the random term halves
+    assert r60["estimated_true_squalls"]["random"] == pytest.approx(2 * r120["estimated_true_squalls"]["random"])
+    assert r60["random_hours_excluded_near_drops"] == 30000
+    r0 = la.recall_estimate({**bk, "nonstrict": {"squall": 0, "not_squall": 0}}, pool)
+    assert not r0["available"] and "nonstrict" in r0["why"]

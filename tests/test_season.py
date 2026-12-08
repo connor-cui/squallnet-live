@@ -516,3 +516,20 @@ def test_warning_comparison_optional_eligibility_rules():
     assert r2["eligible_events"] == 1 and r2["eligibility"]["n_events_above_max_vis"] == 1
     assert r2["nws"]["pod"] == 1.0
     assert sqw.in_intervals(["AAA"], [T("2026-12-25 06:00")], iv).tolist() == [True]   # end inclusive
+
+
+def test_ws_bz_exclusion_keeps_lookback_rows_before_an_onset_just_after():
+    # review fix 2026-12-08 (AI-assisted (Claude), see ai_log.md)
+    st = pd.DataFrame({"station": ["AAA"], "lat": [42.0], "lon": [-80.0]})
+    cat = pd.DataFrame({"station": ["AAA"], "onset": [T("2026-12-20 15:10")], "strict": True,
+                        "warning_eligible": True, "min_vis_mi": [0.25]})
+    w1 = {"begin": T("2026-12-20 14:30"), "end": T("2026-12-20 15:30"), "rings": [_square(-80, 42)],
+          "wfo": "CLE", "year": 2026, "eventid": 7}
+    frame = pd.DataFrame({"station": ["AAA"], "issue": pd.to_datetime(["2026-12-20 14:20"], utc=True),
+                          "y_60": [1], "p_60": [0.7], "weight": 1.0})
+    iv = pd.DataFrame({"station": ["AAA"], "begin": [T("2026-12-20 10:00")], "end": [T("2026-12-20 15:00")]})
+    r = season.warning_comparison(frame, cat, [w1], st, exclude_intervals=iv)
+    # the onset (15:10) is outside the interval; its 14:20 model row is inside but still looked back on
+    assert r["eligible_events"] == 1 and r["eligible_events_scoreable"] == 1
+    assert r["eligibility"]["n_rows_excluded_ws_bz"] == 1
+    assert r["model"] == {"note": "no threshold reaches the NWS false-alarm rate"} or "pod" in r["model"]
