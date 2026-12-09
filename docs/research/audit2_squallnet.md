@@ -2,7 +2,7 @@
 
 Idea: physics-structured 0-3 h nowcast of snow-squall visibility collapse at ASOS stations. The Snow Squall Parameter (SSP) ingredients from HRRR become small learned functions, plus a learned frontal trigger. Inputs: HRRR, GOES, 1-/5-min ASOS. Baselines: HRRR SSP (Banacos 2014), HRRR VIS, NWS Snow Squall Warnings (SQW). Test: one held-out winter.
 
-Working files: `C:\Users\cslha\AppData\Local\Temp\claude\cf5cb4020f7dddf7\edd8c31b-df86-420b-9e69-148b4fe3ecc1\scratchpad\audit2_squall` (data_asos, data_warn, data_hrrr, data_isef, data_oa, data_pdf, data_lamp, scripts; label counting in scripts/labels.py).
+Working files: a temporary scratch folder on the laptop (path removed 2026-12-08 for privacy) (data_asos, data_warn, data_hrrr, data_isef, data_oa, data_pdf, data_lamp, scripts; label counting in scripts/labels.py).
 
 ## Checking the earlier screening claims
 
