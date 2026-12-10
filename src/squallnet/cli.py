@@ -865,7 +865,7 @@ def cmd_hybrid_stack(a):
     ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
     if a.frailty and ext != "unfiltered":
         raise SystemExit("--frailty needs --extended unfiltered (leak-free regime columns)")
-    frames = challenger.load_frames(extended=ext)
+    frames = challenger.load_frames(extended=ext, radar=a.radar)     # --radar: 2026-12-10 (campaign R11)
     names = a.names.split(",")
     raw = {n: hybrid.cached_fold_raw(n, frames) for n in names}
     oof, params = hybrid.stack_oof(raw, frames, a.kind, meta_fn=hybrid.day_context if a.frailty else None)
@@ -1261,6 +1261,7 @@ def main(argv=None):
                                                              choices=["linear_platt", "logit_pool", "logistic_stack"])
     p.add_argument("--extended", choices=["none", "filtered", "unfiltered"], default="none")
     p.add_argument("--frailty", action="store_true"); p.add_argument("--n-boot", type=int, default=1000)
+    p.add_argument("--radar", action="store_true", help="join radar columns (members from round 4)")
     p.add_argument("--tag", required=True); p.set_defaults(f=cmd_hybrid_stack)
     p = sub.add_parser("features-new", help="travel-time, lift and lagged-HRRR columns for one development winter")
     p.add_argument("--winter", type=int, required=True); p.set_defaults(f=cmd_features_new)
