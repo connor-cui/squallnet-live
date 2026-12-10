@@ -83,3 +83,8 @@ Each approach is committed and pushed (`private`) when its result exists. A fail
 - **Missing radar.** If a frame is missing, the row's radar columns are NaN (LightGBM handles that natively; the v1 trigger uses its existing NaN handling). Motion-dependent columns are NaN when the motion check fails; `radar_motion_ok` and `radar_eta_min` (180 + 60 = "nothing arriving") carry that information.
 - **Timing check before any fit.** Every frame used for issue time t is stamped at or before t − 2 min, checked from `index.csv`. The motion frame is about 20 min earlier.
 - **CPU.** While the three download processes run, at most one other CPU job runs at a time.
+- **R7 split, fixed before any radar result.** Strict events are by definition not synoptic, and only 5% have lake-wind. So the type split is the catalog's signal count: three signals (temperature drop, gust rise and pressure jump; the classic frontal squall) against two.
+- **Smoke test of the R6–R8 scorer** on cached v1 and `lgbm_tuned` (`radar_alt_targets_smoke_v1_tuned.json`). Strict 60 min reproduces v1's known AP of 0.0379.
+  - At 180 min, `lgbm_tuned` is above v1 on every target, by +0.015 to +0.022 AP.
+  - At 60 min, no target separates them, the 50 km neighbourhood included: v1 0.048 vs 0.049, against 0.038 on the strict point target.
+  - So a neighbourhood target alone adds only about 0.01 AP at 60 min. Location tolerance is not the main limit at 50 km, which is consistent with H1: the model does not know which squall-favourable hours actually hold a band.

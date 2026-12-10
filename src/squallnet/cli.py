@@ -605,6 +605,27 @@ def cmd_radar_features(a):
     print(f"{len(t)} rows -> {path_for(a.winter)}; radar missing in {t['radar_cov10'].isna().mean():.1%}")
 
 
+def cmd_radar_screen(a):
+    # AI-assisted (Claude), 2026-12-10, see ai_log.md (campaign R2)
+    from . import challenger, radareval
+    r = radareval.screen(challenger.load_frames(radar=True))
+    for h, t in r["horizons"].items():
+        print(f"h={h}: positives {t['positives']}, SSP {t.get('baseline_ssp', float('nan')):.4f}, "
+              f"v1 {t['v1_oof']:.4f}, radar-only LightGBM {t['radar_only_lgbm_oof']:.4f}")
+        for c, v in list(t["features"].items())[:8]:
+            print(f"   {c:24s} +{v['ap_plus']:.4f} -{v['ap_minus']:.4f} missing {v['missing']:.2f}")
+    print("-> results/challengers/radar_screen.json")
+
+
+def cmd_alt_targets(a):
+    # AI-assisted (Claude), 2026-12-10, see ai_log.md (campaign R6-R8, report only)
+    from . import challenger, radareval
+    frames = challenger.load_frames(radar=a.radar)
+    radareval.alt_targets(frames, a.names.split(","), seeds=tuple(int(x) for x in a.seeds.split(",")),
+                          n_boot=a.n_boot, tag=a.tag)
+    print(f"-> results/challengers/radar_alt_targets_{a.tag}.json")
+
+
 def cmd_freeze_basis(a):
     # AI-assisted (Claude), 2026-11-30, see ai_log.md (results/stage2_revision_protocol.md)
     from .pipeline import freeze_basis
@@ -1216,6 +1237,12 @@ def main(argv=None):
     p.add_argument("--new-features", action="store_true", help="join newfeatures.py columns (needed by *_new)")
     p.add_argument("--radar", action="store_true", help="join radar_features columns (needed by round 4)")
     p.add_argument("--decision-run", action="store_true"); p.set_defaults(f=cmd_challenger_compare)
+    p = sub.add_parser("alt-targets", help="campaign R6-R8: AP under alternative targets (report only)")
+    p.add_argument("--names", required=True); p.add_argument("--seeds", default="0,1,2")
+    p.add_argument("--n-boot", type=int, default=1000); p.add_argument("--tag", required=True)
+    p.add_argument("--radar", action="store_true"); p.set_defaults(f=cmd_alt_targets)
+    p = sub.add_parser("radar-screen", help="campaign R2: radar-only screening on development winters")
+    p.set_defaults(f=cmd_radar_screen)
     p = sub.add_parser("radar-features", help="radar columns for one development winter (needs mrms-fetch)")
     p.add_argument("--winter", type=int, required=True); p.set_defaults(f=cmd_radar_features)
     p = sub.add_parser("dev-ledger", help="every challenger test so far, project-wide Holm/BH")
