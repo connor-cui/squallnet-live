@@ -462,7 +462,8 @@ def _frame_sha(df: pd.DataFrame, extra: bool = False) -> str:
     x = (set(REGIME_COLS) | set(lead_columns())) & set(df.columns)
     nx = set(NEW_COLS) & set(df.columns)
     from .radarfx import COLUMNS as RADAR_COLS
-    rx = set(RADAR_COLS) & set(df.columns)
+    from .radarobj import COLUMNS as OBJ_COLS
+    rx = set(RADAR_COLS + OBJ_COLS) & set(df.columns)
     nx = nx | rx                      # radar columns never enter the base hash (2026-12-10)
     base = df[[c for c in df.columns if c not in (x | nx)]] if (x | nx) else df
     h = hashlib.sha256(pd.util.hash_pandas_object(base, index=False).to_numpy().tobytes())

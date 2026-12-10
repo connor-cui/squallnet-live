@@ -27,6 +27,7 @@ ETA_STEP, ETA_MAX = 5, 180
 DISC_KM = 10.0
 RINGS = ((0, 25), (25, 50), (50, 100), (100, 200))
 POOL = 4                 # coarse cells for motion: 0.04 deg
+RADII = (0, 5, 10, 25, 50, 100, 200)   # rings exclude their inner radius (dist > a)
 WIN = 40                 # half window in coarse cells (~160 km N-S)
 MAX_SHIFT = 10           # coarse cells per LAG_MIN (~44 km / 20 min, ~130 km/h)
 KM_PER_DEG = 111.2
@@ -87,8 +88,19 @@ class Grid:
         self._dist = {}
 
     def dist(self, i: int, lat: float) -> np.ndarray:
+        return np.hypot(self.dy, self.dx_deg * KM_PER_DEG * np.cos(np.radians(lat))).astype(np.float32)
+
+    def order(self, i: int, lat: float):
+        """Window pixels within 200 km of station i, sorted by distance (flat
+        indices), and the prefix lengths for each radius in RADII, so that a
+        disc is a prefix and a ring a slice. Computed once per station."""
         if i not in self._dist:
-            self._dist[i] = np.hypot(self.dy, self.dx_deg * KM_PER_DEG * np.cos(np.radians(lat))).astype(np.float32)
+            flat = self.dist(i, lat).ravel()
+            keep = np.nonzero(flat <= RADII[-1])[0]
+            o = keep[np.argsort(flat[keep], kind="stable")]
+            ds = flat[o]
+            n = {rad: int(np.searchsorted(ds, rad, side="right")) for rad in RADII}
+            self._dist[i] = (o.astype(np.int32), n)
         return self._dist[i]
 
     def window(self, d: np.ndarray, r: int, c: int):
@@ -118,38 +130,62 @@ def _disc_stats(d, r, c, lat, radius_km=DISC_KM):
     return float(v.max()), float((v >= ECHO_DBZ).mean())
 
 
+_PREP: list = []
+
+
+def prep(c: np.ndarray):
+    """(dBZ field, 0.04-deg pooled field) of a frame, cached for the last 4 frames
+    so the station features and the object features decode each frame once."""
+    for ref, d, p in _PREP:
+        if ref is c:
+            return d, p
+    d = mrms.to_dbz(c)
+    p = _pool(d)
+    _PREP.append((c, d, p))
+    del _PREP[:-4]
+    return d, p
+
+
 def features(c_now: np.ndarray | None, c_prev: np.ndarray | None, grid: Grid) -> pd.DataFrame:
     """One row per station of grid.st (same order). All NaN if c_now is missing."""
     n = len(grid.st)
     out = {k: np.full(n, np.nan) for k in COLUMNS}
     if c_now is None:
         return pd.DataFrame(out)
-    d1 = mrms.to_dbz(c_now)
-    d0 = mrms.to_dbz(c_prev) if c_prev is not None else None
-    p0 = _pool(d0) if d0 is not None else None
-    p1 = _pool(d1)
+    d1, p1 = prep(c_now)
+    d0, p0 = prep(c_prev) if c_prev is not None else (None, None)
     for i in range(n):
         r, c, lat = grid.rows[i], grid.cols[i], float(grid.st["lat"].iloc[i])
-        w = grid.window(d1, r, c)
-        dist = grid.dist(i, lat)
-        fin = np.isfinite(w)
-        for rad, name in ((10, "radar_cov10"), (25, "radar_cov25"), (50, "radar_cov50"), (100, "radar_cov100")):
-            m = (dist <= rad) & fin
-            out[name][i] = (w[m] >= ECHO_DBZ).mean() if m.any() else np.nan
-        m5 = (dist <= 5) & fin
-        out["radar_stn_max5"][i] = w[m5].max() if m5.any() else np.nan
-        m25 = (dist <= 25) & fin
-        out["radar_strong25"][i] = (w[m25] >= STRONG_DBZ).mean() if m25.any() else np.nan
-        out["radar_nocover25"][i] = 1.0 - fin[dist <= 25].mean()
+        o, n_le = grid.order(i, lat)
+        vals = grid.window(d1, r, c).ravel()[o]
+        fin = np.isfinite(vals)
+        cf = np.cumsum(fin)
+        ce = np.cumsum(vals >= ECHO_DBZ)
+        cs = np.cumsum(vals >= STRONG_DBZ)
+        vm = np.where(fin, vals, -np.inf)
+
+        def frac(c, k0, k1):                                  # share of finite pixels in [k0, k1)
+            f = (cf[k1 - 1] if k1 else 0) - (cf[k0 - 1] if k0 else 0)
+            e = (c[k1 - 1] if k1 else 0) - (c[k0 - 1] if k0 else 0)
+            return e / f if f > 0 else np.nan
+
+        def vmax(k0, k1):
+            m = vm[k0:k1].max() if k1 > k0 else -np.inf
+            return float(m) if np.isfinite(m) else np.nan
+        for rad in (10, 25, 50, 100):
+            out[f"radar_cov{rad}"][i] = frac(ce, 0, n_le[rad])
+        out["radar_stn_max5"][i] = vmax(0, n_le[5])
+        out["radar_strong25"][i] = frac(cs, 0, n_le[25])
+        out["radar_nocover25"][i] = 1.0 - cf[n_le[25] - 1] / n_le[25]
         if d0 is not None:
-            w0 = grid.window(d0, r, c)
-            m0 = (dist <= 25) & np.isfinite(w0)
-            if m0.any() and np.isfinite(out["radar_cov25"][i]):
-                out["radar_dcov25"][i] = out["radar_cov25"][i] - (w0[m0] >= ECHO_DBZ).mean()
+            v0 = grid.window(d0, r, c).ravel()[o[:n_le[25]]]
+            f0 = np.isfinite(v0)
+            if f0.any() and np.isfinite(out["radar_cov25"][i]):
+                out["radar_dcov25"][i] = out["radar_cov25"][i] - (v0[f0] >= ECHO_DBZ).mean()
         for a, b in RINGS:
-            m = (dist > a) & (dist <= b) & fin
-            out[f"radar_ring{a}_{b}_max"][i] = w[m].max() if m.any() else np.nan
-            out[f"radar_ring{a}_{b}_cov"][i] = (w[m] >= ECHO_DBZ).mean() if m.any() else np.nan
+            k0, k1 = n_le[a], n_le[b]
+            out[f"radar_ring{a}_{b}_max"][i] = vmax(k0, k1)
+            out[f"radar_ring{a}_{b}_cov"][i] = frac(ce, k0, k1)
         # motion and everything that depends on it
         if p0 is None:
             continue
@@ -177,16 +213,21 @@ def features(c_now: np.ndarray | None, c_prev: np.ndarray | None, grid: Grid) ->
         out["radar_eta_min"][i] = eta if np.isfinite(eta) else float(ETA_MAX + 60)
         # upstream sector: +/-30 deg around the direction the echo comes from
         ang_src = np.degrees(np.arctan2(-u, -v)) % 360                       # bearing of the source (from north)
-        bearing = np.degrees(np.arctan2(grid.dx_deg * KM_PER_DEG * cosl, -grid.dy)) % 360
-        dang = np.abs((bearing - ang_src + 180) % 360 - 180)
+        W = 2 * grid.R + 1
+        dyk = -(o // W - grid.R) * (mrms.RES * KM_PER_DEG)                  # km north of the station
+        dxk = (o % W - grid.R) * (mrms.RES * KM_PER_DEG * cosl)              # km east
+        bearing = np.degrees(np.arctan2(dxk, dyk)) % 360
+        insec = np.abs((bearing - ang_src + 180) % 360 - 180) <= 30
         for a, b in RINGS:
-            m = (dist > a) & (dist <= b) & fin & (dang <= 30)
-            out[f"radar_sec{a}_{b}_max"][i] = w[m].max() if m.any() else np.nan
+            k0, k1 = n_le[a], n_le[b]
+            m = vm[k0:k1][insec[k0:k1]]
+            mx = m.max() if m.size else -np.inf
+            out[f"radar_sec{a}_{b}_max"][i] = float(mx) if np.isfinite(mx) else np.nan
     return pd.DataFrame(out)
 
 
 # ---------- per-winter tables (AI-assisted (Claude), 2026-12-10) ----------
-VERSION = "radarfx-1"
+VERSION = "radarfx-1+obj-1"
 
 
 def path_for(winter: int):
@@ -202,7 +243,7 @@ def _frame_for(index: pd.DataFrame, root, target: pd.Timestamp):
     return mrms.load_frame(p) if p.exists() else None
 
 
-def build_winter(winter: int, log=print) -> pd.DataFrame:
+def build_winter(winter: int, log=print, root=None, out_path=None) -> pd.DataFrame:
     """Radar columns for every row of features_<winter> (same order)."""
     from . import config
     from .pipeline import _guard, features_path
@@ -215,7 +256,8 @@ def build_winter(winter: int, log=print) -> pd.DataFrame:
     st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
     st = st[st["station"].isin(rows["station"].unique())].reset_index(drop=True)
     grid = Grid(st)
-    root = mrms.RAW_DIR / f"w{winter}"
+    from . import radarobj
+    root = root or mrms.RAW_DIR / f"w{winter}"
     idx = pd.read_csv(root / "index.csv").drop_duplicates("target", keep="last")
     idx = idx[idx["status"] == "ok"]
     ft = pd.to_datetime(idx["file_time"], utc=True)
@@ -227,7 +269,9 @@ def build_winter(winter: int, log=print) -> pd.DataFrame:
     issues = sorted(rows["issue"].unique())
     for k, t in enumerate(issues):
         t = pd.Timestamp(t)
-        f = features(_frame_for(index, root, t), _frame_for(index, root, t - pd.Timedelta(minutes=LAG_MIN)), grid)
+        c1 = _frame_for(index, root, t)
+        c0 = _frame_for(index, root, t - pd.Timedelta(minutes=LAG_MIN))
+        f = pd.concat([features(c1, c0, grid), radarobj.features(c1, c0, st)], axis=1)
         f.insert(0, "issue", t); f.insert(0, "station", st["station"].to_numpy())
         parts.append(f)
         if k % 200 == 0:
@@ -235,7 +279,7 @@ def build_winter(winter: int, log=print) -> pd.DataFrame:
     tab = pd.concat(parts, ignore_index=True)
     out = rows.merge(tab, on=["station", "issue"], how="left", validate="one_to_one")
     out["radarfx_version"] = VERSION
-    out.to_parquet(path_for(winter), index=False)
+    out.to_parquet(out_path or path_for(winter), index=False)
     return out
 
 
@@ -249,6 +293,7 @@ def join_radar(df: pd.DataFrame, winter: int) -> pd.DataFrame:
     if not same:
         raise RuntimeError(f"radar_features_{winter} rows do not line up with the frame")
     attrs = dict(df.attrs)
-    df = pd.concat([df.reset_index(drop=True), x[COLUMNS].reset_index(drop=True)], axis=1)
+    from .radarobj import COLUMNS as OBJ
+    df = pd.concat([df.reset_index(drop=True), x[COLUMNS + OBJ].reset_index(drop=True)], axis=1)
     df.attrs = {**attrs, "radar_version": VERSION}
     return df
