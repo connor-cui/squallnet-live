@@ -75,3 +75,11 @@ Each approach is committed and pushed (`private`) when its result exists. A fail
 
 - If R2 shows radar-only AP at or below the SSP's, stop the radar track. Debug alignment (time, position, sign of motion) on one known case before anything else.
 - If R3 is not better than v1, R4 and R5 still run (they are registered), and R10 runs as the last radar attempt. After that, the honest result is "observed radar does not break the plateau at point scale", and R8's neighbourhood scores are the main finding.
+
+## 7. Refinements before running (2026-12-10, after reading the code)
+
+- **Joining radar features.** They are joined like the V6 columns. `radarfx.build_winter` writes `data/processed/radar_features_<winter>.parquet` with the same rows as `features_<winter>` and a version stamp; `join_radar` checks both. `challenger._frame_sha` adds the radar columns and version to the cache key for recipes that read them, so no cached prediction is reused across radar versions.
+- **R4.** This is the frozen v1 recipe with `ModelConfig.trigger = TRIGGER + radar columns`. Nothing else changes: ingredients, monotone curves, pos_weight and early stopping are the same. R3 and R5 are `TunedGBM` with the radar columns appended (R5 with `monotone=True`).
+- **Missing radar.** If a frame is missing, the row's radar columns are NaN (LightGBM handles that natively; the v1 trigger uses its existing NaN handling). Motion-dependent columns are NaN when the motion check fails; `radar_motion_ok` and `radar_eta_min` (180 + 60 = "nothing arriving") carry that information.
+- **Timing check before any fit.** Every frame used for issue time t is stamped at or before t − 2 min, checked from `index.csv`. The motion frame is about 20 min earlier.
+- **CPU.** While the three download processes run, at most one other CPU job runs at a time.

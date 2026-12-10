@@ -126,3 +126,32 @@ Check before fitting: the f02 ingredients reproduce the existing ingredient colu
   - I-spline curves and the 2-D lattice (only if `lgbm_add_x` shows interactions matter);
   - TabPFN (GPU), ranking losses, graph networks and sequence encoders (rejected).
 - **Shadow model:** a round-3 candidate that is "better than v1" can only become a live shadow model through its own pre-registration, which is Connor's decision. The live job does not compute the extended inputs yet.
+
+## 10. Round 4: observed radar (registered 2026-12-10, before any round-4 fit)
+
+AI-assisted (Claude), 2026-12-10, see `ai_log.md`. Connor told Claude to research the plateau and try new approaches without asking ("don't ask me for permission … just do the best course of action"). Basis: `docs/research/reports/Breaking the SquallNet skill plateau.md` and `docs/experiments/campaign_plan.md`. Written before any radar feature table exists and before any round-4 fit. Like rounds 1–3, this round is exploratory. The frozen model and the holdout are untouched.
+
+- **New inputs:** MRMS MergedReflectivityQCComposite frames stamped ≥ 2 min before the issue time and about 20 min earlier (`mrms.py`), turned into `radarfx.COLUMNS`:
+  - station echo coverage and rings;
+  - motion of the radar pattern;
+  - upstream echo along that motion at 15–180 min;
+  - arrival time;
+  - an upstream sector.
+- **Candidates:**
+
+| Candidate | What it is | Falsifiable mechanism check |
+|---|---|---|
+| `lgbm_radar` | `TunedGBM` on v1 inputs + radar columns | Gain over v1 larger at 60 than at 180 min |
+| `v1_radar` | Frozen v1 recipe; trigger inputs = v1 trigger + radar columns | Ingredient curves keep their physical directions |
+| `lgbm_mono_radar` | `lgbm_radar` with physics directions on the ingredients | Non-inferior to `lgbm_radar` (margin m) |
+| `lgbm_radar_obj` | `lgbm_radar` + band-object columns (campaign R10) | Better than `lgbm_radar` at 60 min |
+
+- **Rules:** as sections 2, 4 and 6: reference v1 (seed 0), m = 0.005, 2,000 day resamples, verdicts at 60 and 180 min, seeds 0, 1, 2.
+- **Holm family:** `lgbm_radar`, `v1_radar`, `lgbm_mono_radar`, `lgbm_radar_obj`. If `lgbm_radar_obj` is not built, it stays in the family with p = 1.
+- **Also reported (no verdict):**
+  - each candidate against `lgbm_tuned`;
+  - radar-only screening (R2);
+  - the label-rule check (R6): the same comparison against the fast-fall subset and against the station-only label (`catalog_station.parquet`, before the radar rule);
+  - the gain split by squall type (R7);
+  - neighbourhood AP within 50 km (R8).
+- **Shadow model:** a round-4 candidate that is "better than v1" can only become a live shadow model through its own pre-registration, which is Connor's decision.
