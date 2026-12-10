@@ -58,3 +58,15 @@ def test_pick_respects_latency():
     assert mrms.pick(files, pd.Timestamp("2022-01-15 12:50", tz="UTC")) is None
     assert mrms.key_time("x/MRMS_MergedReflectivityQCComposite_00.50_20220115-002034.grib2.gz") == \
         pd.Timestamp("2022-01-15 00:20:34", tz="UTC")
+
+
+def test_round4_recipes_registered_and_hash_includes_radar():
+    from squallnet import challenger
+    assert set(challenger.ROUND4_FAMILY) <= set(challenger.CANDIDATES)
+    df = pd.DataFrame({"station": ["A", "B"], "issue": pd.to_datetime(["2022-01-01", "2022-01-01"], utc=True),
+                       "x": [1.0, 2.0]})
+    base = challenger._frame_sha(df, extra=True)
+    d2 = df.assign(**{c: 0.0 for c in radarfx.COLUMNS}); d2.attrs["radar_version"] = radarfx.VERSION
+    assert challenger._frame_sha(d2, extra=False) == challenger._frame_sha(df, extra=False)   # v1 keys unchanged
+    d3 = d2.copy(); d3["radar_cov10"] = 1.0; d3.attrs["radar_version"] = radarfx.VERSION
+    assert challenger._frame_sha(d2, extra=True) != challenger._frame_sha(d3, extra=True) != base

@@ -339,8 +339,47 @@ SPLINEPLUS = {"spline_aux": _splus("aux"), "spline_student_w03": _splus("student
               "spline_student_w1": _splus("student", 1.0)}
 CANDIDATES.update(SPLINEPLUS)
 
+# ---------- round 4: observed radar ------------------------------------------
+# AI-assisted (Claude), 2026-12-10, see results/challengers/protocol.md section 10
+# (registered before any round-4 fit). Needs load_frames(radar=True).
+def _radar_cols(objects: bool = False):
+    from .radarfx import COLUMNS
+    cols = list(COLUMNS)
+    if objects:
+        from .radarobj import COLUMNS as OBJ
+        cols += list(OBJ)
+    return cols
+
+
+def _rad(kind: str):
+    def fit_fn(train, valid, seed):
+        from .features import INGREDIENTS, TRIGGER
+        if kind in ("lgbm", "lgbm_mono", "lgbm_obj"):
+            g = TunedGBM(seed=seed, monotone=(kind == "lgbm_mono"))
+            g.features = list(INGREDIENTS + TRIGGER) + _radar_cols(kind == "lgbm_obj")
+            if kind == "lgbm_mono":
+                from .model import DIRECTION
+                g.params["monotone_constraints"] = [int(DIRECTION.get(c, 0)) for c in g.features]
+            return g.fit(train, valid)
+        if kind == "v1":
+            from .model import fit
+            return fit(train, valid, _cfg(seed=seed, trigger=list(TRIGGER) + _radar_cols()), log=lambda m: None)
+        raise ValueError(kind)
+    fit_fn._extra_code = ("radarfx.py", "mrms.py") + (("radarobj.py",) if kind == "lgbm_obj" else ())
+    fit_fn._opts = {"kind": f"radar_{kind}"}
+    fit_fn._uses_extra = True
+    return fit_fn
+
+
+ROUND4 = {"lgbm_radar": _rad("lgbm"), "v1_radar": _rad("v1"), "lgbm_mono_radar": _rad("lgbm_mono"),
+          "lgbm_radar_obj": _rad("lgbm_obj")}
+CANDIDATES.update(ROUND4)
+ROUND4_FAMILY = ("lgbm_radar", "v1_radar", "lgbm_mono_radar", "lgbm_radar_obj")
+
+
 # ---------- running ---------------------------------------------------------
-def load_frames(winters=DEV_WINTERS, extended: bool = False, new_features: bool = False) -> dict:
+def load_frames(winters=DEV_WINTERS, extended: bool = False, new_features: bool = False,
+                radar: bool = False) -> dict:
     """Development feature frames. extended=True joins the round-3 columns of
     features_x (same rows; the frame hash ignores them, so earlier caches stay valid).
     new_features=True (AI-assisted (Claude), 2026-12-06) joins newfeatures.py columns."""
@@ -348,6 +387,9 @@ def load_frames(winters=DEV_WINTERS, extended: bool = False, new_features: bool 
     if new_features:
         from .newfeatures import join_new
         fr = {w: join_new(d, w) for w, d in fr.items()}
+    if radar:                        # AI-assisted (Claude), 2026-12-10: round 4 (protocol section 10)
+        from .radarfx import join_radar
+        fr = {w: join_radar(d, w) for w, d in fr.items()}
     return fr
 
 
@@ -419,6 +461,9 @@ def _frame_sha(df: pd.DataFrame, extra: bool = False) -> str:
     from .newfeatures import ALL_COLS as NEW_COLS
     x = (set(REGIME_COLS) | set(lead_columns())) & set(df.columns)
     nx = set(NEW_COLS) & set(df.columns)
+    from .radarfx import COLUMNS as RADAR_COLS
+    rx = set(RADAR_COLS) & set(df.columns)
+    nx = nx | rx                      # radar columns never enter the base hash (2026-12-10)
     base = df[[c for c in df.columns if c not in (x | nx)]] if (x | nx) else df
     h = hashlib.sha256(pd.util.hash_pandas_object(base, index=False).to_numpy().tobytes())
     if extra:
@@ -428,9 +473,14 @@ def _frame_sha(df: pd.DataFrame, extra: bool = False) -> str:
             if x:
                 h.update(pd.util.hash_pandas_object(df[sorted(x)], index=False).to_numpy().tobytes())
         nver = df.attrs.get("new_version")
-        if nver and nx:
+        nnx = nx - rx
+        if nver and nnx:
             h.update(str(nver).encode())
-            h.update(pd.util.hash_pandas_object(df[sorted(nx)], index=False).to_numpy().tobytes())
+            h.update(pd.util.hash_pandas_object(df[sorted(nnx)], index=False).to_numpy().tobytes())
+        rver = df.attrs.get("radar_version")
+        if rver and rx:
+            h.update(str(rver).encode())
+            h.update(pd.util.hash_pandas_object(df[sorted(rx)], index=False).to_numpy().tobytes())
     sha = h.hexdigest()
     try:
         _FRAME_SHA[key] = (weakref.ref(df), sha)

@@ -183,3 +183,72 @@ def features(c_now: np.ndarray | None, c_prev: np.ndarray | None, grid: Grid) ->
             m = (dist > a) & (dist <= b) & fin & (dang <= 30)
             out[f"radar_sec{a}_{b}_max"][i] = w[m].max() if m.any() else np.nan
     return pd.DataFrame(out)
+
+
+# ---------- per-winter tables (AI-assisted (Claude), 2026-12-10) ----------
+VERSION = "radarfx-1"
+
+
+def path_for(winter: int):
+    from . import config
+    return config.PROCESSED / f"radar_features_{winter}.parquet"
+
+
+def _frame_for(index: pd.DataFrame, root, target: pd.Timestamp):
+    r = index.get(target)
+    if r is None or not isinstance(r, str):
+        return None
+    p = mrms.frame_path(pd.Timestamp(r), root)
+    return mrms.load_frame(p) if p.exists() else None
+
+
+def build_winter(winter: int, log=print) -> pd.DataFrame:
+    """Radar columns for every row of features_<winter> (same order)."""
+    from . import config
+    from .pipeline import _guard, features_path
+    dev = config.SPLITS["train"] + config.SPLITS["calibrate"] + config.SPLITS["g2_check"]
+    if winter not in dev:
+        raise SystemExit(f"winter {winter} is not a development winter")
+    _guard([winter])
+    rows = pd.read_parquet(features_path(winter), columns=["station", "issue"])
+    rows["issue"] = pd.to_datetime(rows["issue"], utc=True)
+    st = pd.read_csv(config.PROCESSED / "stations_v1.csv")
+    st = st[st["station"].isin(rows["station"].unique())].reset_index(drop=True)
+    grid = Grid(st)
+    root = mrms.RAW_DIR / f"w{winter}"
+    idx = pd.read_csv(root / "index.csv").drop_duplicates("target", keep="last")
+    idx = idx[idx["status"] == "ok"]
+    ft = pd.to_datetime(idx["file_time"], utc=True)
+    tg = pd.to_datetime(idx["target"], utc=True)
+    if (ft > tg - pd.Timedelta(minutes=mrms.LATENCY_MIN)).any():
+        raise RuntimeError("a radar frame is stamped later than issue - latency")
+    index = dict(zip(tg, idx["file_time"]))
+    parts = []
+    issues = sorted(rows["issue"].unique())
+    for k, t in enumerate(issues):
+        t = pd.Timestamp(t)
+        f = features(_frame_for(index, root, t), _frame_for(index, root, t - pd.Timedelta(minutes=LAG_MIN)), grid)
+        f.insert(0, "issue", t); f.insert(0, "station", st["station"].to_numpy())
+        parts.append(f)
+        if k % 200 == 0:
+            log(f"radar features {winter}: {k}/{len(issues)}")
+    tab = pd.concat(parts, ignore_index=True)
+    out = rows.merge(tab, on=["station", "issue"], how="left", validate="one_to_one")
+    out["radarfx_version"] = VERSION
+    out.to_parquet(path_for(winter), index=False)
+    return out
+
+
+def join_radar(df: pd.DataFrame, winter: int) -> pd.DataFrame:
+    """Add COLUMNS from radar_features_<winter> to a frame with the same rows."""
+    x = pd.read_parquet(path_for(winter))
+    if x["radarfx_version"].iloc[0] != VERSION:
+        raise RuntimeError(f"radar_features_{winter} is from another version; rebuild it")
+    same = len(x) == len(df) and (x["station"].astype(str).to_numpy() == df["station"].astype(str).to_numpy()).all() \
+        and (pd.to_datetime(x["issue"], utc=True).to_numpy() == pd.to_datetime(df["issue"], utc=True).to_numpy()).all()
+    if not same:
+        raise RuntimeError(f"radar_features_{winter} rows do not line up with the frame")
+    attrs = dict(df.attrs)
+    df = pd.concat([df.reset_index(drop=True), x[COLUMNS].reset_index(drop=True)], axis=1)
+    df.attrs = {**attrs, "radar_version": VERSION}
+    return df

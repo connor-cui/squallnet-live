@@ -598,6 +598,13 @@ def cmd_mrms_fetch(a):
     print(idx["status"].value_counts().to_dict())
 
 
+def cmd_radar_features(a):
+    # AI-assisted (Claude), 2026-12-10, see ai_log.md
+    from .radarfx import build_winter, path_for
+    t = build_winter(a.winter)
+    print(f"{len(t)} rows -> {path_for(a.winter)}; radar missing in {t['radar_cov10'].isna().mean():.1%}")
+
+
 def cmd_freeze_basis(a):
     # AI-assisted (Claude), 2026-11-30, see ai_log.md (results/stage2_revision_protocol.md)
     from .pipeline import freeze_basis
@@ -779,7 +786,7 @@ def cmd_features_xn(a):
 def cmd_challenger_compare(a):
     from . import challenger
     ext = {"none": False, "filtered": True, "unfiltered": "unfiltered"}[a.extended]
-    frames = challenger.load_frames(extended=ext, new_features=a.new_features)
+    frames = challenger.load_frames(extended=ext, new_features=a.new_features, radar=a.radar)
     seeds = tuple(int(x) for x in a.seeds.split(","))
     fam = tuple(a.family.split(",")) if a.family else None
     res = challenger.compare(a.names.split(","), frames=frames, seeds=seeds, n_boot=a.n_boot, tag=a.tag,
@@ -1207,7 +1214,10 @@ def main(argv=None):
     p.add_argument("--seeds", default="0"); p.add_argument("--n-boot", type=int, default=2000)
     p.add_argument("--tag", required=True); p.add_argument("--family", help="comma list for the Holm family")
     p.add_argument("--new-features", action="store_true", help="join newfeatures.py columns (needed by *_new)")
+    p.add_argument("--radar", action="store_true", help="join radar_features columns (needed by round 4)")
     p.add_argument("--decision-run", action="store_true"); p.set_defaults(f=cmd_challenger_compare)
+    p = sub.add_parser("radar-features", help="radar columns for one development winter (needs mrms-fetch)")
+    p.add_argument("--winter", type=int, required=True); p.set_defaults(f=cmd_radar_features)
     p = sub.add_parser("dev-ledger", help="every challenger test so far, project-wide Holm/BH")
     p.set_defaults(f=cmd_dev_ledger)
     for nm, fn in (("dev-power", cmd_dev_power), ("dev-pair", cmd_dev_pair)):
