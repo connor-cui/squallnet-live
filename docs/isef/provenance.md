@@ -143,3 +143,15 @@ None of the twelve frozen code files (`live.CODE_FILES`) was changed.
 | Build both variants wherever the better choice was unclear, and test each | `docs/experiments/variants.md` V1–V8 |
 | Keep `features_x.py` unchanged and version the cache key, so old round-3 results stay identifiable | `src/squallnet/features_xn.py:1-35` |
 | Not to run any real-data fit or scoring (the authorship rules restored this morning say Connor runs them) | `docs/experiments/run_sheet.md` |
+
+## Addendum, 2026-12-10: model-improvement campaign (radar)
+
+AI-assisted (Claude), 2026-12-10. Connor's request is quoted in `docs/experiments/campaign_2026-12-10.md`; it includes "don't ask me for permission because you have it". Unlike 2026-12-06, this request explicitly includes running experiments, so Claude ran the real-data development runs below. All of them use the development winters 2020–21 to 2024–25 only. None touches the frozen model, the live season or the sealed 2025–26 holdout. Every number is exploratory, and Connor reruns any number that is reported.
+
+| Item | Date | Who ran it | Who decided | Reported numbers that depend on it |
+|---|---|---|---|---|
+| Deep-research report on the skill plateau (4 research tracks, one writer) | 2026-12-10 (`fd6ac53`) | Claude and research subagents | Connor's request | None (advice) |
+| Campaign plan and round-4 registration (protocol section 10), written before any radar data existed | 2026-12-10 (`c252856`, `9fa0923`) | Claude | Delegated | — |
+| `dev-diag --base v1 --horizon 60` (zero-fit diagnostics) | 2026-12-10 | Claude | Delegated | Exploratory only |
+| MRMS radar download for the sampled development days (`mrms-fetch`, public AWS bucket, polite sequential requests in three processes) | 2026-12-10 | Claude | Delegated (the download-command rule is set aside by Connor's explicit instruction; recorded here) | All round-4 results |
+| Radar feature tables, R2 screen, R6–R8 scorer, round-4 comparison, R9 reruns (run sheet steps 1, 2, 7, 10, 11) | 2026-12-10 onwards | Claude | Delegated | Exploratory only, until Connor reruns them |
