@@ -148,3 +148,63 @@ def frames_needed(issues: pd.DatetimeIndex, lag_min: float = 20.0) -> pd.Datetim
     """Target times: each issue time and issue - lag (for motion)."""
     t = pd.DatetimeIndex(issues)
     return t.union(t - pd.Timedelta(minutes=lag_min)).sort_values()
+
+
+# ---------- fetching the development sample (AI-assisted (Claude), 2026-12-10) ----------
+def issue_times(days) -> pd.DatetimeIndex:
+    """HH:20 issue times of every sampled day (all 24 hours)."""
+    out = []
+    for d in pd.to_datetime(pd.Series(list(days)), utc=True).dt.normalize():
+        out.append(pd.date_range(d + pd.Timedelta(minutes=20), periods=24, freq="h"))
+    return pd.DatetimeIndex(np.concatenate(out)) if out else pd.DatetimeIndex([], tz="UTC")
+
+
+def fetch_days(client, days, root: Path = RAW_DIR, log=print) -> pd.DataFrame:
+    """Download and crop every frame needed for the issue times of `days`.
+    Resumable: frames already on disk are skipped. Returns the index rows
+    (target time -> file time) and appends them to root/index.csv."""
+    targets = frames_needed(issue_times(days))
+    listing: dict = {}
+    rows = []
+    idx_path = Path(root) / "index.csv"
+    done = set()
+    if idx_path.exists():
+        prev = pd.read_csv(idx_path)
+        done = set(pd.to_datetime(prev["target"], utc=True))
+    for t in targets:
+        if t in done:
+            continue
+        files = []
+        for day in {(t - pd.Timedelta(minutes=LATENCY_MIN + 10)).normalize(), t.normalize()}:
+            if day not in listing:
+                listing[day] = list_day(client, day)
+            files.append(listing[day])
+        f = pick(pd.concat(files, ignore_index=True).sort_values("time"), t)
+        row = {"target": t.isoformat(), "file_time": None, "key": None, "status": "missing"}
+        if f is not None:
+            p = frame_path(f["time"], root)
+            if not p.exists():
+                try:
+                    c = decode_crop(client.get(f"{BUCKET}/{f['key']}").content)
+                    save_frame(c, f["time"], root)
+                except Exception as e:  # noqa: BLE001
+                    row["status"] = f"error: {repr(e)[:80]}"
+                    rows.append(row)
+                    continue
+            row.update(file_time=f["time"].isoformat(), key=f["key"], status="ok")
+        rows.append(row)
+        if len(rows) % 50 == 0:
+            _append_index(idx_path, rows); rows = []
+            log(f"{t:%Y-%m-%d %H:%M} done")
+        if len(listing) > 4:                       # keep memory small
+            for k in sorted(listing)[:-2]:
+                listing.pop(k)
+    _append_index(idx_path, rows)
+    return pd.read_csv(idx_path)
+
+
+def _append_index(path: Path, rows: list) -> None:
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(path, mode="a", header=not path.exists(), index=False)

@@ -582,6 +582,22 @@ def cmd_cv_select(a):
     print(f"wrote {out}")
 
 
+def cmd_mrms_fetch(a):
+    # AI-assisted (Claude), 2026-12-10, see ai_log.md: radar frames for the development day sample
+    from . import mrms
+    from .netclient import PoliteClient
+    from .pipeline import _guard
+    dev = config.SPLITS["train"] + config.SPLITS["calibrate"] + config.SPLITS["g2_check"]
+    if a.winter not in dev:
+        raise SystemExit(f"winter {a.winter} is not a development winter {dev}")
+    _guard([a.winter])                                   # never the holdout or live winters
+    days = pd.read_csv(config.PROCESSED / "day_sample.csv")
+    days = days[days["winter"] == a.winter]["day"]
+    root = mrms.RAW_DIR / f"w{a.winter}"
+    idx = mrms.fetch_days(PoliteClient(pause_s=0.2, backoff_s=10, max_retries=4), days, root=root)
+    print(idx["status"].value_counts().to_dict())
+
+
 def cmd_freeze_basis(a):
     # AI-assisted (Claude), 2026-11-30, see ai_log.md (results/stage2_revision_protocol.md)
     from .pipeline import freeze_basis
@@ -1138,6 +1154,8 @@ def main(argv=None):
     p = sub.add_parser("cv-select"); p.set_defaults(f=cmd_cv_select)
     p = sub.add_parser("g2-report"); p.add_argument("--model-dir", required=True)
     p.add_argument("--attempt", type=int, required=True, choices=[1, 2]); p.set_defaults(f=cmd_g2)
+    p = sub.add_parser("mrms-fetch", help="MRMS radar crops for one development winter's sampled days (resumable)")
+    p.add_argument("--winter", type=int, required=True); p.set_defaults(f=cmd_mrms_fetch)
     p = sub.add_parser("freeze-basis", help="post-G2: refit calibration + thresholds on 2023-24 + 2024-25 (run once)")
     p.add_argument("--model-dir", required=True); p.set_defaults(f=cmd_freeze_basis)
     # ---- Stage 3 ----
