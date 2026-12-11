@@ -351,11 +351,36 @@ def _radar_cols(objects: bool = False):
     return cols
 
 
+class TunedGBM32(TunedGBM):
+    """TunedGBM fitted on float32 inputs (half the memory of the float64 copy
+    LightGBM otherwise makes). Used by the round-4 recipes only, so the cache
+    keys of every earlier recipe (which hash TunedGBM's source) are unchanged.
+    AI-assisted (Claude), 2026-12-10: added after round 4 ran out of memory."""
+
+    def fit(self, train, valid):
+        import lightgbm as lgb
+        Xt = train[self.features].astype(np.float32)
+        Xv = valid[self.features].astype(np.float32)
+        for h in HORIZONS:
+            m = lgb.LGBMClassifier(**self.params)
+            m.fit(Xt, train[f"y_{h}"], sample_weight=train["weight"],
+                  eval_set=[(Xv, valid[f"y_{h}"])], eval_sample_weight=[valid["weight"]],
+                  callbacks=[lgb.early_stopping(150, first_metric_only=True, verbose=False)])
+            self.models[h] = m
+        return self
+
+    def predict(self, df):
+        X = df[self.features].astype(np.float32)
+        p = np.column_stack([self.models[h].predict_proba(X)[:, 1] for h in HORIZONS])
+        p = np.maximum.accumulate(p, axis=1)
+        return pd.DataFrame(p, columns=[f"p_{h}" for h in HORIZONS], index=df.index)
+
+
 def _rad(kind: str):
     def fit_fn(train, valid, seed):
         from .features import INGREDIENTS, TRIGGER
         if kind in ("lgbm", "lgbm_mono", "lgbm_obj"):
-            g = TunedGBM(seed=seed, monotone=(kind == "lgbm_mono"))
+            g = TunedGBM32(seed=seed, monotone=(kind == "lgbm_mono"))
             g.features = list(INGREDIENTS + TRIGGER) + _radar_cols(kind == "lgbm_obj")
             if kind == "lgbm_mono":
                 from .model import DIRECTION
@@ -368,6 +393,10 @@ def _rad(kind: str):
     fit_fn._extra_code = ("radarfx.py", "mrms.py") + (("radarobj.py",) if kind == "lgbm_obj" else ())
     fit_fn._opts = {"kind": f"radar_{kind}"}
     fit_fn._uses_extra = True
+    fit_fn._extra_src = (TunedGBM32,)
+    if kind != "v1":                  # memory: fold frames copy only these columns (not hashed)
+        from .features import INGREDIENTS, TRIGGER
+        fit_fn._columns = list(dict.fromkeys(KEEP + list(INGREDIENTS + TRIGGER) + _radar_cols(kind == "lgbm_obj")))
     return fit_fn
 
 
@@ -525,9 +554,11 @@ def oof_predictions(name: str, frames: dict, seeds=(0,), refit: bool = False, lo
     fit_fn = fit_fn or CANDIDATES[name]
     _guard(list(frames))
     parts = []
+    sub = getattr(fit_fn, "_columns", None)          # memory (2026-12-10): only the columns a recipe reads
+    pick = (lambda d: d[[c for c in sub if c in d.columns]]) if sub else (lambda d: d)
     for f in fold_plan(sorted(frames)):
-        tr = pd.concat([frames[w] for w in f["train"]], ignore_index=True)
-        va, te = frames[f["valid"]].reset_index(drop=True), frames[f["test"]].reset_index(drop=True)
+        tr = pd.concat([pick(frames[w]) for w in f["train"]], ignore_index=True)
+        va, te = pick(frames[f["valid"]]).reset_index(drop=True), pick(frames[f["test"]]).reset_index(drop=True)
         pv, pt = [], []
         for s in seeds:
             cp = _cache_path(name, f, s, frames, fit_fn) if cache else None

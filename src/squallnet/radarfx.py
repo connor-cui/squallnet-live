@@ -294,6 +294,6 @@ def join_radar(df: pd.DataFrame, winter: int) -> pd.DataFrame:
         raise RuntimeError(f"radar_features_{winter} rows do not line up with the frame")
     attrs = dict(df.attrs)
     from .radarobj import COLUMNS as OBJ
-    df = pd.concat([df.reset_index(drop=True), x[COLUMNS + OBJ].reset_index(drop=True)], axis=1)
+    df = pd.concat([df.reset_index(drop=True), x[COLUMNS + OBJ].astype(np.float32).reset_index(drop=True)], axis=1)
     df.attrs = {**attrs, "radar_version": VERSION}
     return df

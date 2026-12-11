@@ -1,5 +1,6 @@
 # AI-assisted (Claude), 2026-12-10, see ai_log.md
 """Radar features on a made-up band moving at a known speed."""
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
@@ -70,3 +71,28 @@ def test_round4_recipes_registered_and_hash_includes_radar():
     assert challenger._frame_sha(d2, extra=False) == challenger._frame_sha(df, extra=False)   # v1 keys unchanged
     d3 = d2.copy(); d3["radar_cov10"] = 1.0; d3.attrs["radar_version"] = radarfx.VERSION
     assert challenger._frame_sha(d2, extra=True) != challenger._frame_sha(d3, extra=True) != base
+
+
+def test_radar_lgbm_recipe_float32_and_column_subset(tmp_path, monkeypatch):
+    """lgbm_radar fits on float32 inputs and oof_predictions copies only its _columns."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_challenger import _frames
+    from squallnet import challenger, radarobj
+    rng = np.random.default_rng(0)
+    fr = {}
+    for w, d in _frames(1500).items():
+        for c in radarfx.COLUMNS + radarobj.COLUMNS:
+            d[c] = rng.normal(size=len(d)).astype(np.float32)
+        d["unused_wide_column"] = 1.0
+        fr[w] = d
+    fn = challenger.CANDIDATES["lgbm_radar"]
+    assert "unused_wide_column" not in fn._columns and "radar_eta_min" in fn._columns
+    seen = []
+    def spy(tr, va, seed):
+        seen.append(set(tr.columns))
+        return fn(tr, va, seed)
+    spy._columns = fn._columns
+    o = challenger.oof_predictions("lgbm_radar", fr, (0,), fit_fn=spy, log=lambda *_: None)
+    assert seen and all("unused_wide_column" not in s for s in seen)
+    assert o[[f"p{h}" for h in (60, 180)]].notna().all().all()
