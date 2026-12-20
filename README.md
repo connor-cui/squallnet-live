@@ -7,6 +7,17 @@ Snow squalls are short, intense bursts of snow and wind that can turn a clear hi
 and they cause sudden pileups because drivers can't see them coming. A warning up to three hours ahead gives drivers,
 road crews and forecasters time to slow down, close roads or send alerts.
 
+## Highlights
+
+- **A working live forecast system.** Forecasts for 14 states run on GitHub Actions every hour through the 2026-27
+  winter, with no server to maintain.
+- **Built from scratch at scale.** Five winters of 1-minute visibility data, a catalogue of 365 squall events and
+  27,456 HRRR weather-model files (about 750 GB) processed through Google Colab.
+- **Benchmarked against the operational tools:** HRRR visibility, NOAA LAMP, the NWS Snow Squall Parameter and real NWS
+  warnings.
+- **Held to strict, written gates.** Each stage has pass criteria set before the check, and the results are reported
+  whether they pass or fail.
+
 ## What it does
 
 - **Region (model v1):** the Great Lakes and the Northeast, 14 states from Illinois to Maine.
