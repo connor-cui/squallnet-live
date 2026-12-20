@@ -1,6 +1,55 @@
 # SquallNet-Live
 
-A physics-structured model that forecasts, 0–3 hours ahead, when a snow squall will suddenly collapse visibility at ASOS weather stations. It runs live through winter 2026–27 and is scored against HRRR visibility, the NWS Snow Squall Parameter, NOAA LAMP and NWS Snow Squall Warnings. ISEF 2027 project (Earth & Environmental Sciences).
+A physics-structured model that forecasts, 0 to 3 hours ahead, when a snow squall will suddenly collapse visibility
+at ASOS airport weather stations. By Connor Cui. ISEF 2027 project (Earth & Environmental Sciences).
+
+Snow squalls are short, intense bursts of snow and wind that can turn a clear highway into a whiteout within minutes,
+and they cause sudden pileups because drivers can't see them coming. A warning up to three hours ahead gives drivers,
+road crews and forecasters time to slow down, close roads or send alerts.
+
+## Highlights
+
+- **A working live forecast system.** Forecasts for 14 states run on GitHub Actions every hour through the 2026-27
+  winter, with no server to maintain.
+- **Built from scratch at scale.** Five winters of 1-minute visibility data, a catalogue of 365 squall events and
+  27,456 HRRR weather-model files (about 750 GB) processed through Google Colab.
+- **Benchmarked against the operational tools:** HRRR visibility, NOAA LAMP, the NWS Snow Squall Parameter and real NWS
+  warnings.
+- **Held to strict, written gates.** Each stage has pass criteria set before the check, and the results are reported
+  whether they pass or fail.
+
+## What it does
+
+- **Region (model v1):** the Great Lakes and the Northeast, 14 states from Illinois to Maine.
+- **Target:** a sharp drop in visibility measured by 1-minute ASOS data, labelled with a rule fixed before any model
+  results were seen.
+- **Inputs:** station observations, HRRR weather-model fields and lake surface temperatures for lake-effect snow.
+- **Live:** forecasts are issued every hour at HH:20 through the 2026-27 winter, run by GitHub Actions.
+
+## How it is tested
+
+SquallNet has to beat the tools National Weather Service forecasters already use: HRRR visibility, NOAA LAMP
+guidance, the NWS Snow Squall Parameter and the Snow Squall Warnings that actually went out. The 2025-26 winter is
+held out and scored once, and the live 2026-27 season is the main test. Each stage has a gate with criteria written
+down before the check (`docs/stages.md`).
+
+## Where it stands
+
+- **Label check (Gate G1) fell short.** In a blind hand check, 33 of the first 50 detected events were true squalls;
+  the gate needed 40 (`results/g1_report.md`). A radar-confirmed label was added in response.
+- **Skill check (Gate G2) failed on both attempts.** On the second, final attempt the 60-minute critical success index
+  was 0.013, with no paired interval above zero (`results/g2_attempt2_review.md`).
+- **The live model is frozen anyway,** under a revision protocol committed before the run
+  (`results/stage2_revision_protocol.md`, `results/freeze_basis_review.md`), so the live season is a fair test of a
+  fixed model.
+
+- **Now pushing past the plateau with radar.** A development-only campaign (written down before any fit) added MRMS
+  radar inputs. A radar-only model reached an average precision of 0.027 at 60 minutes, more than four times the
+  Snow Squall Parameter's 0.006, while model v1 reached 0.038. A Hawkes self-exciting layer added only +0.002 and was
+  not adopted. The live model stays frozen, and none of this touches the held-out winter.
+- **A second-rater label audit is built,** with agreement measured by Gwet's AC1 and a recall estimate for missed squalls.
+
+AI-written code and text are logged in `ai_log.md`; the lab notebook, `notebook.md`, is Connor's.
 
 ## Folder layout
 
